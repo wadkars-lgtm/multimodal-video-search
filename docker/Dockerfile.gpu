@@ -1,0 +1,32 @@
+# Dockerfile.gpu
+# Base image for GPU-accelerated workers: object-worker (YOLO) and
+# transcription-worker (faster-whisper).
+#
+# Requires NVIDIA driver 570+ and the NVIDIA Container Toolkit on the host.
+#
+# Build context is the repo root:
+#   docker build -f docker/Dockerfile.gpu -t mvs-gpu .
+
+FROM pytorch/pytorch:2.7.0-cuda12.8-cudnn9-runtime
+
+WORKDIR /app
+
+# System deps: ffmpeg for frame extraction, curl for healthchecks.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ffmpeg \
+        curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy project definition first — better layer caching.
+COPY pyproject.toml README.md ./
+
+# Only the packages used by GPU workers are needed here.
+COPY src/     src/
+COPY workers/ workers/
+
+# Install worker extras. PyTorch is already provided by the base image,
+# so ultralytics and faster-whisper will detect and reuse it.
+RUN pip install --no-cache-dir -e ".[workers]"
+
+# Default command is overridden per-service in docker-compose.yml.
+CMD ["python", "-m", "workers.object_worker"]

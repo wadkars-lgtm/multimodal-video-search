@@ -1,0 +1,106 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "multimodal-video-search"
+version = "0.1.0"
+description = "Local multimodal video search POC — Netflix-style architecture with YOLO, Whisper, spaCy, Bytewax, and Elasticsearch"
+readme = "README.md"
+requires-python = ">=3.11"
+
+# Core dependencies needed by src/, app/, and API.
+dependencies = [
+    "python-dotenv>=1.0",
+    "pydantic>=2.0",
+    "confluent-kafka>=2.4",
+    "pymongo>=4.7",
+    "elasticsearch>=8.13,<9.0",
+    "fastapi>=0.111",
+    "uvicorn[standard]>=0.29",
+    "ffmpeg-python>=0.2",
+]
+
+[project.optional-dependencies]
+
+# Model workers: object detection, transcription, NER, stream fusion.
+# Install with: pip install -e ".[workers]"
+#
+# NOTE — PyTorch is NOT listed here because it requires a CUDA-specific index URL.
+# For RTX 5090 (CUDA 12.8) install separately:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+workers = [
+    # YOLO object detection
+    "ultralytics>=8.2",
+    # Audio transcription
+    "faster-whisper>=1.0",
+    # Named entity recognition
+    "spacy>=3.7",
+    # Frame sampling
+    "opencv-python-headless>=4.9",
+    # Temporal fusion stream processor.
+    # API stabilised in 0.21 — pin minor to avoid breaking changes.
+    "bytewax>=0.21,<0.22",
+]
+
+# HTML UI — FastAPI serves Jinja2 templates, HTMX handles dynamic search
+# updates, aiofiles serves static assets. No Node.js required.
+ui = [
+    "jinja2>=3.1",
+    "python-multipart>=0.0.9",
+    "aiofiles>=23.0",
+]
+
+# FiftyOne quickstart-video dataset used in local development and testing.
+dataset = [
+    "fiftyone>=0.24",
+]
+
+# Development and testing tools.
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.4",
+    "mypy>=1.10",
+    # types-pymongo is not needed — pymongo>=4.0 bundles its own type stubs.
+]
+
+# Convenience group — installs everything except PyTorch.
+all = [
+    "multimodal-video-search[workers,ui,dataset,dev]",
+]
+
+# ---------------------------------------------------------------------------
+# Hatchling build — list every first-party package so `pip install -e .`
+# picks them all up without manual PYTHONPATH wrangling.
+# ---------------------------------------------------------------------------
+[tool.hatch.build.targets.wheel]
+packages = ["src", "app", "pipelines", "workers", "fusion"]
+
+# ---------------------------------------------------------------------------
+# Ruff — linting and formatting
+# ---------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["src"]
+
+# ---------------------------------------------------------------------------
+# Mypy — static type checking (non-strict for POC velocity)
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.11"
+strict = false
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------------------
+# Pytest
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

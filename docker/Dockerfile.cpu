@@ -1,0 +1,34 @@
+# Dockerfile.cpu
+# Base image for CPU-only containers: API, NER worker, raw-annotation-sink,
+# index-worker, and bytewax-fusion-worker.
+#
+# Build context is the repo root:
+#   docker build -f docker/Dockerfile.cpu -t mvs-cpu .
+
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# System deps: ffmpeg for clip reconstruction, curl for healthchecks.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ffmpeg \
+        curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy project definition first — better layer caching when only code changes.
+COPY pyproject.toml README.md ./
+
+# Copy all first-party packages.
+COPY src/       src/
+COPY app/       app/
+COPY pipelines/ pipelines/
+COPY workers/   workers/
+COPY fusion/    fusion/
+
+# Install the project with UI extras (Jinja2, aiofiles, python-multipart).
+# Workers extras (YOLO, Whisper, Bytewax) are intentionally excluded here.
+RUN pip install --no-cache-dir -e ".[ui]"
+
+EXPOSE 8000
+
+CMD ["uvicorn", "app.api:app", "--host", "0.0.0.0", "--port", "8000"]

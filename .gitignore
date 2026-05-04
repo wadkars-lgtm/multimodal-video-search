@@ -216,3 +216,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+#design
+.design/*
+
+# Project-specific
+data/clips/*          # reconstructed 5-second clips — generated, not source
+!data/clips/.gitkeep
+data/videos/*         # input videos — large binaries, not committed
+!data/videos/.gitkeep
+.idea/                # JetBrains IDE files
+*.pt                  # YOLO / PyTorch model weights downloaded at runtime
