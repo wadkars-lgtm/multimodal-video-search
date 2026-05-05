@@ -1,0 +1,34 @@
+# Dockerfile.cpu-workers
+# Base image for CPU-only annotation workers: object-worker (YOLO) and
+# transcription-worker (faster-whisper).
+#
+# Uses the standard python:3.11-slim base — no CUDA required.
+# PyTorch (CPU) is installed automatically as a transitive dependency of
+# ultralytics and faster-whisper.
+#
+# Build context is the repo root:
+#   docker build -f docker/Dockerfile.cpu-workers -t mvs-cpu-workers .
+
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# System deps: ffmpeg for frame/audio extraction, curl for healthchecks.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ffmpeg \
+        curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy project definition first — better layer caching.
+COPY pyproject.toml README.md ./
+
+# Copy source tree needed by the workers.
+COPY src/     src/
+COPY workers/ workers/
+
+# Install worker extras. PyTorch CPU wheels are resolved from PyPI automatically
+# as dependencies of ultralytics and faster-whisper.
+RUN pip install --no-cache-dir -e ".[workers]"
+
+# Default command is overridden per-service in docker-compose.yml.
+CMD ["python", "-m", "workers.object_worker"]

@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Multimodal Video Search</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/htmx.min.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <h1 class="logo">&#9654; VideoSearch</h1>
+      <p class="tagline">Search by objects &middot; speech &middot; named entities</p>
+      <nav class="header-nav"><a href="/admin" class="nav-link">&#9881; Pipeline Admin</a></nav>
+    </div>
+  </header>
+
+  <main class="main">
+    <div class="search-wrapper">
+      <!--
+        hx-get on the <form> fires on submit (button click OR Enter key).
+        hx-get on the <input> fires on typed input after a 500ms pause.
+        Both target the same #results div.
+      -->
+      <form
+        hx-get="/ui/search"
+        hx-target="#results"
+        hx-indicator="#search-indicator"
+      >
+        <div class="search-row">
+          <input
+            id="search-input"
+            type="search"
+            name="q"
+            placeholder="Try &ldquo;run&rdquo;, &ldquo;Forrest Gump&rdquo;, &ldquo;person bench&rdquo;&hellip;"
+            autocomplete="off"
+            spellcheck="false"
+            hx-get="/ui/search"
+            hx-trigger="input changed delay:500ms"
+            hx-target="#results"
+            hx-indicator="#search-indicator"
+          >
+          <button type="submit" class="search-btn">
+            <span id="search-indicator" class="htmx-indicator btn-spinner">&#9679;</span>
+            <span class="btn-label">Search</span>
+          </button>
+        </div>
+      </form>
+
+      <!-- Example queries — click any chip to search immediately -->
+      <div class="example-queries">
+        <div class="eq-group">
+          <span class="eq-label">Phrase</span>
+          <button class="eq-chip" onclick="runQuery('&quot;life was like a box of chocolates&quot;')">&ldquo;life was like a box of chocolates&rdquo;</button>
+          <button class="eq-chip" onclick="runQuery('&quot;I had to come to prison to be a crook&quot;')">&ldquo;I had to come to prison to be a crook&rdquo;</button>
+        </div>
+        <div class="eq-group">
+          <span class="eq-label">Person / Place</span>
+          <button class="eq-chip" onclick="runQuery('Forrest Gump')">Forrest Gump</button>
+          <button class="eq-chip" onclick="runQuery('Andy Dufresne')">Andy Dufresne</button>
+          <button class="eq-chip" onclick="runQuery('Tom Hanks')">Tom Hanks</button>
+          <button class="eq-chip" onclick="runQuery('Seattle')">Seattle</button>
+          <button class="eq-chip" onclick="runQuery('prison')">prison</button>
+        </div>
+        <div class="eq-group">
+          <span class="eq-label">Objects in frame</span>
+          <button class="eq-chip" onclick="runQuery('person bench')">person bench</button>
+          <button class="eq-chip" onclick="runQuery('car traffic light')">car traffic light</button>
+          <button class="eq-chip" onclick="runQuery('laptop person')">laptop person</button>
+        </div>
+        <div class="eq-group">
+          <span class="eq-label">Keyword</span>
+          <button class="eq-chip" onclick="runQuery('run')">run</button>
+          <button class="eq-chip" onclick="runQuery('hope')">hope</button>
+          <button class="eq-chip" onclick="runQuery('love')">love</button>
+          <button class="eq-chip" onclick="runQuery('rain')">rain</button>
+          <button class="eq-chip" onclick="runQuery('money')">money</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="results" class="results-area"></div>
+
+    <script>
+      function runQuery(q) {
+        const input = document.getElementById('search-input');
+        input.value = q;
+        // Fire an immediate HTMX request rather than waiting for the 500ms debounce.
+        htmx.ajax('GET', '/ui/search', { target: '#results', values: { q } });
+      }
+    </script>
+  </main>
+
+  <footer class="site-footer">
+    <p>Multimodal Video Search &mdash; YOLO &middot; Whisper &middot; spaCy &middot; Elasticsearch</p>
+  </footer>
+</body>
+</html>

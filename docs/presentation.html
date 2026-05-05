@@ -1,0 +1,996 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Multimodal Video Search — Design Overview</title>
+<style>
+  /* ── Reset & base ─────────────────────────────────────────────────── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:       #0a0a0a;
+    --surface:  #141414;
+    --card:     #1e1e1e;
+    --border:   #2e2e2e;
+    --accent:   #e50914;
+    --accent2:  #f5a623;
+    --accent3:  #27ae60;
+    --accent4:  #2980b9;
+    --text:     #e8e8e8;
+    --muted:    #888;
+    --code-bg:  #0d1117;
+    --mono:     'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  }
+
+  html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+
+  /* ── Slide container ──────────────────────────────────────────────── */
+  .deck { width: 100vw; height: 100vh; position: relative; }
+
+  .slide {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; justify-content: center; align-items: center;
+    padding: 56px 72px;
+    opacity: 0; pointer-events: none;
+    transform: translateX(40px);
+    transition: opacity .35s ease, transform .35s ease;
+  }
+  .slide.active { opacity: 1; pointer-events: all; transform: translateX(0); }
+  .slide.prev   { opacity: 0; transform: translateX(-40px); }
+
+  /* ── Nav ──────────────────────────────────────────────────────────── */
+  .nav {
+    position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 20px; z-index: 100;
+  }
+  .nav button {
+    background: var(--card); border: 1px solid var(--border); color: var(--text);
+    padding: 8px 20px; border-radius: 6px; font-size: 14px; cursor: pointer;
+    transition: background .2s, border-color .2s;
+  }
+  .nav button:hover { background: #2a2a2a; border-color: #555; }
+  .nav button:disabled { opacity: .3; cursor: default; }
+  .slide-counter { font-size: 13px; color: var(--muted); min-width: 70px; text-align: center; }
+
+  /* Progress bar */
+  .progress { position: fixed; top: 0; left: 0; height: 3px; background: var(--accent); transition: width .3s ease; z-index: 200; }
+
+  /* ── Typography ───────────────────────────────────────────────────── */
+  .slide-title {
+    font-size: 2.4rem; font-weight: 700; letter-spacing: -.02em;
+    margin-bottom: 12px; text-align: center;
+  }
+  .slide-subtitle { font-size: 1.1rem; color: var(--muted); text-align: center; margin-bottom: 36px; }
+  .section-label {
+    font-size: .72rem; font-weight: 700; letter-spacing: .18em; text-transform: uppercase;
+    color: var(--accent); margin-bottom: 14px; text-align: center;
+  }
+  .body-text { font-size: 1rem; color: var(--muted); line-height: 1.7; max-width: 720px; text-align: center; }
+
+  /* ── Accent badge ─────────────────────────────────────────────────── */
+  .badge {
+    display: inline-block; padding: 3px 10px; border-radius: 4px; font-size: .75rem;
+    font-weight: 600; letter-spacing: .05em;
+  }
+  .badge-red    { background: rgba(229,9,20,.15);  color: #ff6b6b; border: 1px solid rgba(229,9,20,.3); }
+  .badge-orange { background: rgba(245,166,35,.12); color: #f5a623; border: 1px solid rgba(245,166,35,.3); }
+  .badge-green  { background: rgba(39,174,96,.12);  color: #2ecc71; border: 1px solid rgba(39,174,96,.3); }
+  .badge-blue   { background: rgba(41,128,185,.12); color: #5dade2; border: 1px solid rgba(41,128,185,.3); }
+  .badge-purple { background: rgba(142,68,173,.12); color: #bb8fce; border: 1px solid rgba(142,68,173,.3); }
+
+  /* ── Code block ───────────────────────────────────────────────────── */
+  pre {
+    background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 16px 20px; font-family: var(--mono); font-size: .82rem; line-height: 1.6;
+    color: #c9d1d9; overflow-x: auto; text-align: left; max-width: 100%;
+  }
+  code { font-family: var(--mono); font-size: .85em; }
+  .kw  { color: #ff7b72; }
+  .str { color: #a5d6ff; }
+  .cm  { color: #8b949e; font-style: italic; }
+  .fn  { color: #d2a8ff; }
+  .num { color: #79c0ff; }
+
+  /* ── Table ────────────────────────────────────────────────────────── */
+  .data-table { border-collapse: collapse; width: 100%; font-size: .88rem; }
+  .data-table th {
+    background: var(--card); color: var(--muted); font-weight: 600;
+    padding: 10px 16px; text-align: left; border-bottom: 1px solid var(--border);
+    letter-spacing: .04em; font-size: .75rem; text-transform: uppercase;
+  }
+  .data-table td { padding: 10px 16px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .data-table tr:last-child td { border-bottom: none; }
+  .data-table tr:hover td { background: rgba(255,255,255,.03); }
+  .table-wrap { width: 100%; max-width: 860px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+
+  /* ── Cards grid ───────────────────────────────────────────────────── */
+  .cards { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; max-width: 960px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 22px 24px; flex: 1 1 200px; max-width: 260px;
+  }
+  .card-icon { font-size: 2rem; margin-bottom: 12px; }
+  .card h3 { font-size: .95rem; font-weight: 600; margin-bottom: 8px; }
+  .card p { font-size: .82rem; color: var(--muted); line-height: 1.55; }
+
+  /* ── Pipeline diagram ─────────────────────────────────────────────── */
+  .pipeline { display: flex; align-items: flex-start; gap: 0; max-width: 980px; width: 100%; overflow-x: auto; }
+  .pipe-stage {
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    flex: 1 1 0; min-width: 90px;
+  }
+  .pipe-box {
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 8px; text-align: center; font-size: .75rem; font-weight: 600;
+    width: 100%; line-height: 1.4; position: relative;
+  }
+  .pipe-box.highlight { border-color: var(--accent); background: rgba(229,9,20,.08); }
+  .pipe-box.blue   { border-color: var(--accent4); background: rgba(41,128,185,.08); }
+  .pipe-box.green  { border-color: var(--accent3); background: rgba(39,174,96,.08); }
+  .pipe-box.orange { border-color: var(--accent2); background: rgba(245,166,35,.08); }
+  .pipe-sub { font-size: .68rem; color: var(--muted); text-align: center; line-height: 1.4; }
+  .pipe-arrow {
+    align-self: center; padding: 0 2px; color: var(--muted); font-size: 1.1rem;
+    flex-shrink: 0; margin-top: -24px;
+  }
+
+  /* ── Flow diagram (full arch) ─────────────────────────────────────── */
+  .arch { display: grid; grid-template-columns: 1fr; gap: 6px; max-width: 800px; width: 100%; }
+  .arch-row { display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .arch-box {
+    background: var(--card); border: 1px solid var(--border); border-radius: 6px;
+    padding: 8px 14px; font-size: .78rem; font-weight: 600; white-space: nowrap; text-align: center;
+  }
+  .arch-arrow { color: var(--muted); font-size: .9rem; flex-shrink: 0; }
+  .arch-line { width: 1px; height: 20px; background: var(--border); margin: 0 auto; }
+  .arch-fork { display: flex; gap: 24px; align-items: flex-start; justify-content: center; }
+  .arch-fork-col { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+
+  /* ── Topic pill ───────────────────────────────────────────────────── */
+  .topic { display: inline-block; padding: 2px 8px; border-radius: 4px; font-family: var(--mono); font-size: .72rem; background: rgba(255,255,255,.05); border: 1px solid var(--border); color: #c9d1d9; }
+
+  /* ── Two-column ───────────────────────────────────────────────────── */
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; max-width: 920px; width: 100%; align-items: start; }
+  .two-col h3 { font-size: .95rem; font-weight: 600; margin-bottom: 12px; }
+
+  /* ── List ─────────────────────────────────────────────────────────── */
+  ul.feature-list { list-style: none; display: flex; flex-direction: column; gap: 8px; text-align: left; }
+  ul.feature-list li { font-size: .88rem; color: var(--text); padding-left: 20px; position: relative; line-height: 1.5; }
+  ul.feature-list li::before { content: "▸"; position: absolute; left: 0; color: var(--accent); }
+  ul.feature-list li span.dim { color: var(--muted); }
+
+  /* ── Title slide special ──────────────────────────────────────────── */
+  .title-logo { font-size: 4rem; margin-bottom: 20px; }
+  .title-tagline { font-size: 1.3rem; color: var(--muted); margin-bottom: 32px; max-width: 600px; text-align: center; }
+  .title-meta { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+
+  /* ── Divider ──────────────────────────────────────────────────────── */
+  .divider { width: 48px; height: 3px; background: var(--accent); border-radius: 2px; margin: 0 auto 28px; }
+
+  /* ── Bucket diagram ───────────────────────────────────────────────── */
+  .bucket-row { display: flex; gap: 4px; align-items: flex-end; margin-bottom: 8px; }
+  .bucket {
+    width: 52px; border-radius: 6px 6px 0 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: flex-end; padding-bottom: 6px;
+    font-size: .68rem; font-weight: 600; color: #fff; position: relative;
+  }
+  .bucket-label { position: absolute; bottom: -20px; font-size: .68rem; color: var(--muted); white-space: nowrap; }
+  .bucket-axis { width: 100%; height: 1px; background: var(--border); margin-bottom: 20px; }
+
+  /* keyboard hint */
+  .kbd-hint { position: fixed; bottom: 28px; right: 32px; font-size: .72rem; color: #444; }
+</style>
+</head>
+<body>
+
+<div class="progress" id="progress"></div>
+
+<div class="deck" id="deck">
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 1 — Title -->
+  <div class="slide active" id="s0">
+    <div class="title-logo">🎬</div>
+    <div class="slide-title" style="font-size:3rem">Multimodal Video Search</div>
+    <div class="title-tagline">Netflix-style scene search using YOLO · Whisper · spaCy · Elasticsearch</div>
+    <div class="title-meta">
+      <span class="badge badge-red">Proof of Concept</span>
+      <span class="badge badge-blue">Local · CPU + GPU</span>
+      <span class="badge badge-green">All milestones complete</span>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 2 — Inspiration -->
+  <div class="slide" id="s1">
+    <div class="section-label">Inspiration</div>
+    <div class="slide-title">Netflix Multimodal Intelligence</div>
+    <div class="divider"></div>
+    <div class="body-text" style="margin-bottom:32px">
+      Netflix's production system indexes every second of every video with visual, audio,
+      and language signals — enabling cast search, content moderation, and contextual ads.
+      This POC recreates the core ideas locally.
+    </div>
+    <div class="cards">
+      <div class="card">
+        <div class="card-icon">👁</div>
+        <h3>Visual Signal</h3>
+        <p>Object detection on sampled frames — what is physically visible in the scene.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">🎤</div>
+        <h3>Audio Signal</h3>
+        <p>Speech transcription — what is being said, with millisecond timestamps.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">🏷</div>
+        <h3>Language Signal</h3>
+        <p>Named-entity extraction — who, what organisation, and what place is mentioned.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">⏱</div>
+        <h3>Temporal Fusion</h3>
+        <p>All signals fused into 1-second buckets — the unit of scene retrieval.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 3 — Architecture overview -->
+  <div class="slide" id="s2">
+    <div class="section-label">Architecture</div>
+    <div class="slide-title">End-to-End Pipeline</div>
+    <div class="divider"></div>
+    <div class="arch">
+
+      <div class="arch-row">
+        <div class="arch-box" style="border-color:#555; background:#1a1a1a">📁 Video files<br><span style="font-size:.68rem;color:var(--muted)">.mp4 / .mkv / .mov</span></div>
+      </div>
+      <div class="arch-line"></div>
+
+      <div class="arch-row">
+        <div class="arch-box blue">📥 ingest_videos.py</div>
+        <div class="arch-arrow">→</div>
+        <div class="arch-box" style="border-color:#8e44ad; background:rgba(142,68,173,.1)"><span class="topic">video.ingested</span><br><span style="font-size:.68rem;color:var(--muted)">Redpanda</span></div>
+      </div>
+      <div class="arch-line"></div>
+
+      <div class="arch-fork">
+        <div class="arch-fork-col">
+          <div class="arch-box orange">👁 object-worker<br><span style="font-size:.68rem;color:var(--muted)">YOLO frames</span></div>
+          <div class="arch-line"></div>
+          <div class="arch-box" style="border-color:#8e44ad; background:rgba(142,68,173,.1)"><span class="topic">annotation.objects</span></div>
+        </div>
+        <div class="arch-fork-col">
+          <div class="arch-box orange">🎤 transcription-worker<br><span style="font-size:.68rem;color:var(--muted)">faster-whisper</span></div>
+          <div class="arch-line"></div>
+          <div class="arch-box" style="border-color:#8e44ad; background:rgba(142,68,173,.1)"><span class="topic">annotation.transcripts</span></div>
+          <div class="arch-line"></div>
+          <div class="arch-box orange">🏷 ner-worker<br><span style="font-size:.68rem;color:var(--muted)">spaCy</span></div>
+          <div class="arch-line"></div>
+          <div class="arch-box" style="border-color:#8e44ad; background:rgba(142,68,173,.1)"><span class="topic">annotation.entities</span></div>
+        </div>
+      </div>
+      <div class="arch-line"></div>
+
+      <div class="arch-fork">
+        <div class="arch-fork-col">
+          <div class="arch-box green">🗄 raw-annotation-sink<br><span style="font-size:.68rem;color:var(--muted)">MongoDB raw collections</span></div>
+        </div>
+        <div class="arch-fork-col">
+          <div class="arch-box green">🔀 bytewax-fusion-worker<br><span style="font-size:.68rem;color:var(--muted)">1-second bucket state</span></div>
+          <div class="arch-line"></div>
+          <div class="arch-box" style="border-color:#8e44ad; background:rgba(142,68,173,.1)"><span class="topic">bucket.fused</span></div>
+          <div class="arch-line"></div>
+          <div class="arch-box blue">📊 index-worker → Elasticsearch<br><span style="font-size:.68rem;color:var(--muted)">video_buckets index</span></div>
+          <div class="arch-line"></div>
+          <div class="arch-box highlight">🔍 FastAPI /search + /clip<br><span style="font-size:.68rem;color:var(--muted)">Jinja2 + HTMX UI</span></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 4 — Stage 1: Ingest -->
+  <div class="slide" id="s3">
+    <div class="section-label">Stage 1</div>
+    <div class="slide-title">Video Ingestion</div>
+    <div class="divider"></div>
+    <div class="two-col">
+      <div>
+        <h3>What it does</h3>
+        <ul class="feature-list" style="margin-bottom:20px">
+          <li>Scans <code>data/videos/</code> for <code>.mp4 / .mkv / .mov</code> files</li>
+          <li>Extracts duration with <code>ffprobe</code></li>
+          <li>Upserts a <code>videos</code> document into MongoDB <span class="dim">(idempotent)</span></li>
+          <li>Emits one <span class="topic">video.ingested</span> event per file</li>
+          <li>Skips already-ingested videos on re-run</li>
+        </ul>
+        <h3>Event payload</h3>
+        <pre><span class="cm"># VideoIngestedEvent</span>
+{
+  <span class="str">"video_id"</span>: <span class="str">"naIkpQ_cIt0"</span>,
+  <span class="str">"file_path"</span>: <span class="str">"data/videos/naIkpQ_cIt0.mp4"</span>,
+  <span class="str">"duration_sec"</span>: <span class="num">142.4</span>,
+  <span class="str">"ingested_at"</span>: <span class="str">"2026-05-04T10:23:11Z"</span>
+}</pre>
+      </div>
+      <div>
+        <h3>video_id derivation</h3>
+        <pre><span class="cm"># Derived from the filename stem</span>
+<span class="fn">Path</span>(<span class="str">"data/videos/clip.mp4"</span>).<span class="fn">stem</span>
+<span class="cm"># → "clip"</span></pre>
+        <p style="font-size:.82rem;color:var(--muted);margin-top:12px;line-height:1.6">
+          Simple, human-readable in a flat local dataset. Collision risk negligible at POC scale.
+        </p>
+        <div style="margin-top:20px">
+          <h3>Run as Docker one-shot</h3>
+          <pre><span class="kw">docker</span> compose --profile ingest \
+  run --rm ingest</pre>
+        </div>
+        <div style="margin-top:16px; display:flex; gap:8px; flex-wrap:wrap">
+          <span class="badge badge-blue">pipelines/ingest_videos.py</span>
+          <span class="badge badge-purple">MongoDB: videos</span>
+          <span class="badge badge-purple">Redpanda topic</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 5 — Stage 2: YOLO -->
+  <div class="slide" id="s4">
+    <div class="section-label">Stage 2</div>
+    <div class="slide-title">Object Detection — YOLO</div>
+    <div class="divider"></div>
+    <div class="two-col">
+      <div>
+        <h3>What it does</h3>
+        <ul class="feature-list" style="margin-bottom:20px">
+          <li>Consumes <span class="topic">video.ingested</span> events</li>
+          <li>Samples 1 frame per second from the video</li>
+          <li>Runs <code>yolo11n.pt</code> on each frame</li>
+          <li>Emits one <span class="topic">annotation.objects</span> event <em>per frame</em></li>
+          <li>Each event = a point annotation <span class="dim">(start_sec == end_sec)</span></li>
+        </ul>
+        <h3>Event payload</h3>
+        <pre><span class="cm"># ObjectAnnotationEvent</span>
+{
+  <span class="str">"video_id"</span>: <span class="str">"naIkpQ_cIt0"</span>,
+  <span class="str">"start_sec"</span>: <span class="num">14.0</span>,
+  <span class="str">"end_sec"</span>:   <span class="num">14.0</span>,
+  <span class="str">"detections"</span>: [
+    { <span class="str">"label"</span>: <span class="str">"person"</span>, <span class="str">"confidence"</span>: <span class="num">0.91</span> },
+    { <span class="str">"label"</span>: <span class="str">"laptop"</span>, <span class="str">"confidence"</span>: <span class="num">0.78</span> }
+  ]
+}</pre>
+      </div>
+      <div>
+        <h3>Deployment modes</h3>
+        <ul class="feature-list" style="margin-bottom:20px">
+          <li><span class="badge badge-blue">cpu-workers</span> Docker profile — CPU PyTorch, no NVIDIA runtime</li>
+          <li><span class="badge badge-orange">gpu-workers</span> Docker profile — CUDA 12.8, RTX 5090</li>
+        </ul>
+        <h3>Device selection</h3>
+        <pre><span class="cm"># docker-compose.yml (cpu-workers)</span>
+<span class="str">YOLO_DEVICE</span>: cpu
+
+<span class="cm"># docker-compose.yml (gpu-workers)</span>
+<span class="str">YOLO_DEVICE</span>: cuda</pre>
+        <div style="margin-top:16px; display:flex; gap:8px; flex-wrap:wrap">
+          <span class="badge badge-blue">workers/object_worker.py</span>
+          <span class="badge badge-orange">ultralytics yolo11n</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 6 — Stage 3: Whisper -->
+  <div class="slide" id="s5">
+    <div class="section-label">Stage 3</div>
+    <div class="slide-title">Speech Transcription — Whisper</div>
+    <div class="divider"></div>
+    <div class="two-col">
+      <div>
+        <h3>What it does</h3>
+        <ul class="feature-list" style="margin-bottom:20px">
+          <li>Consumes <span class="topic">video.ingested</span> events</li>
+          <li>Checks for audio with PyAV — returns <code>[]</code> if no audio stream</li>
+          <li>Runs <code>faster-whisper</code> over the full audio track</li>
+          <li>Emits <strong>one event per video</strong> with all segments</li>
+          <li>Still emits (empty <code>segments: []</code>) for silent videos</li>
+        </ul>
+        <h3>Event payload</h3>
+        <pre><span class="cm"># TranscriptAnnotationEvent</span>
+{
+  <span class="str">"video_id"</span>: <span class="str">"naIkpQ_cIt0"</span>,
+  <span class="str">"start_sec"</span>: <span class="num">0.0</span>, <span class="str">"end_sec"</span>: <span class="num">142.4</span>,
+  <span class="str">"segments"</span>: [
+    { <span class="str">"start"</span>: <span class="num">3.2</span>, <span class="str">"end"</span>: <span class="num">6.8</span>,
+      <span class="str">"text"</span>: <span class="str">"The economy grew by three percent"</span> },
+    ...
+  ]
+}</pre>
+      </div>
+      <div>
+        <h3>Compute type matrix</h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Mode</th><th>Device</th><th>Compute type</th></tr></thead>
+            <tbody>
+              <tr><td>CPU Docker <span class="badge badge-blue" style="margin-left:4px">default</span></td><td>cpu</td><td>int8</td></tr>
+              <tr><td>GPU Docker</td><td>cuda</td><td>float16</td></tr>
+              <tr><td>Host dev</td><td>cpu</td><td>int8</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div style="margin-top:20px">
+          <p style="font-size:.82rem;color:var(--muted);line-height:1.6">
+            <code>int8</code> is CPU-safe with good accuracy.
+            <code>float16</code> requires CUDA and gives the fastest GPU inference.
+          </p>
+        </div>
+        <div style="margin-top:16px; display:flex; gap:8px; flex-wrap:wrap">
+          <span class="badge badge-blue">workers/transcription_worker.py</span>
+          <span class="badge badge-orange">faster-whisper</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 7 — Stage 4: NER -->
+  <div class="slide" id="s6">
+    <div class="section-label">Stage 4</div>
+    <div class="slide-title">Named Entity Recognition — spaCy</div>
+    <div class="divider"></div>
+    <div class="two-col">
+      <div>
+        <h3>What it does</h3>
+        <ul class="feature-list" style="margin-bottom:20px">
+          <li>Consumes <span class="topic">annotation.transcripts</span></li>
+          <li>Iterates over each transcript segment</li>
+          <li>Runs <code>en_core_web_sm</code> on the segment text</li>
+          <li>Emits one event <em>per segment</em> that yields ≥1 entity</li>
+          <li>Segments with no entities are silently skipped</li>
+        </ul>
+        <h3>Extracted entity types</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px">
+          <span class="badge badge-red">PERSON</span>
+          <span class="badge badge-orange">ORG</span>
+          <span class="badge badge-blue">GPE</span>
+          <span class="badge badge-green">LOC</span>
+        </div>
+        <h3>Event payload</h3>
+        <pre><span class="cm"># EntityAnnotationEvent — per segment</span>
+{
+  <span class="str">"video_id"</span>: <span class="str">"naIkpQ_cIt0"</span>,
+  <span class="str">"start_sec"</span>: <span class="num">3.2</span>, <span class="str">"end_sec"</span>: <span class="num">6.8</span>,
+  <span class="str">"entities"</span>: [
+    { <span class="str">"text"</span>: <span class="str">"Federal Reserve"</span>, <span class="str">"label"</span>: <span class="str">"ORG"</span> },
+    { <span class="str">"text"</span>: <span class="str">"United States"</span>,  <span class="str">"label"</span>: <span class="str">"GPE"</span> }
+  ]
+}</pre>
+      </div>
+      <div>
+        <h3>Performance optimisation</h3>
+        <pre><span class="cm"># Disabled unused pipeline components</span>
+spacy.<span class="fn">load</span>(
+  <span class="str">"en_core_web_sm"</span>,
+  disable=[<span class="str">"parser"</span>, <span class="str">"lemmatizer"</span>]
+)
+<span class="cm"># Only tok2vec + NER run → faster inference</span></pre>
+        <div style="margin-top:20px">
+          <h3>Docker setup</h3>
+          <pre><span class="cm"># Dockerfile.cpu — model baked at build time</span>
+<span class="kw">RUN</span> python -m spacy download en_core_web_sm
+<span class="cm"># → instant startup, no network call</span></pre>
+        </div>
+        <div style="margin-top:16px; display:flex; gap:8px; flex-wrap:wrap">
+          <span class="badge badge-blue">workers/ner_worker.py</span>
+          <span class="badge badge-orange">spaCy en_core_web_sm</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 8 — Stage 5: Raw sink -->
+  <div class="slide" id="s7">
+    <div class="section-label">Stage 5</div>
+    <div class="slide-title">Raw Annotation Persistence</div>
+    <div class="divider"></div>
+    <div class="two-col">
+      <div>
+        <h3>What it does</h3>
+        <ul class="feature-list" style="margin-bottom:20px">
+          <li>Subscribes to all three annotation topics in one consumer</li>
+          <li>Routes by <code>msg.topic()</code> to the right handler</li>
+          <li>Upserts into MongoDB raw collections</li>
+          <li>All writes are <strong>idempotent</strong> — safe to replay</li>
+          <li>Long-running Docker service, always on</li>
+        </ul>
+        <h3>Upsert key</h3>
+        <pre><span class="cm"># Same composite key for all collections</span>
+(video_id, model, model_version,
+ start_sec, end_sec)</pre>
+      </div>
+      <div>
+        <h3>MongoDB collections</h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Collection</th><th>Source topic</th></tr></thead>
+            <tbody>
+              <tr><td><code>raw_object_annotations</code></td><td><span class="topic">annotation.objects</span></td></tr>
+              <tr><td><code>raw_transcript_annotations</code></td><td><span class="topic">annotation.transcripts</span></td></tr>
+              <tr><td><code>raw_entity_annotations</code></td><td><span class="topic">annotation.entities</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p style="font-size:.82rem;color:var(--muted);margin-top:14px;line-height:1.6">
+          MongoDB is the <strong>source of truth</strong>. If Elasticsearch is wiped, it can be rebuilt from these raw collections.
+        </p>
+        <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap">
+          <span class="badge badge-blue">workers/raw_annotation_sink.py</span>
+          <span class="badge badge-purple">MongoDB</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 9 — Stage 6: Fusion -->
+  <div class="slide" id="s8">
+    <div class="section-label">Stage 6</div>
+    <div class="slide-title">Temporal Fusion — Bytewax</div>
+    <div class="divider"></div>
+    <div class="two-col">
+      <div>
+        <h3>The 1-second bucket model</h3>
+        <p style="font-size:.82rem;color:var(--muted);margin-bottom:16px;line-height:1.6">
+          All three signal types are normalised into <code>(video_id, bucket_sec)</code> keys.
+          Annotations that span multiple seconds fan out across every overlapping bucket.
+        </p>
+        <div style="background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:16px">
+          <div style="font-size:.72rem;color:var(--muted);margin-bottom:12px;text-transform:uppercase;letter-spacing:.1em">Fan-out rules</div>
+          <ul class="feature-list">
+            <li><strong>Point detection</strong> (frame) → <code>floor(timestamp_sec)</code></li>
+            <li><strong>Interval</strong> <code>[start, end)</code> → every bucket <code>b</code> where<br><code>start &lt; b+1 AND end &gt; b</code></li>
+          </ul>
+          <div style="margin-top:14px;font-size:.72rem;color:var(--muted)">Merge per bucket:</div>
+          <ul class="feature-list" style="margin-top:6px">
+            <li><strong>objects:</strong> dedupe by label, keep highest confidence</li>
+            <li><strong>text:</strong> concatenate, drop exact duplicates</li>
+            <li><strong>entities:</strong> dedupe by <code>(text, label)</code> pair</li>
+          </ul>
+        </div>
+      </div>
+      <div>
+        <h3>Bytewax dataflow design</h3>
+        <pre><span class="cm"># KafkaSource reads to current EOF then exits</span>
+KafkaSource(tail=<span class="kw">False</span>)
+
+<span class="cm"># fold_final accumulates all buckets,</span>
+<span class="cm"># emits atomically on end-of-stream</span>
+fold_final(key_fn, build_fn, fold_fn)
+
+<span class="cm"># FusionSink: dual-write in one step</span>
+<span class="cm">#  1. Kafka → bucket.fused</span>
+<span class="cm">#  2. MongoDB → temporal_buckets</span></pre>
+        <div style="margin-top:16px">
+          <h3>Run as Docker one-shot</h3>
+          <pre><span class="kw">docker</span> compose --profile fusion \
+  run --rm bytewax-fusion-worker
+<span class="cm"># exits 0 when all topics are drained</span></pre>
+        </div>
+        <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap">
+          <span class="badge badge-blue">fusion/bytewax_fusion.py</span>
+          <span class="badge badge-orange">Bytewax 0.21</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 10 — Stage 7: Index -->
+  <div class="slide" id="s9">
+    <div class="section-label">Stage 7</div>
+    <div class="slide-title">Elasticsearch Indexing</div>
+    <div class="divider"></div>
+    <div class="two-col">
+      <div>
+        <h3>Index document structure</h3>
+        <pre><span class="cm"># Index: video_buckets</span>
+<span class="cm"># Doc id: {video_id}:{bucket_sec}</span>
+{
+  <span class="str">"video_id"</span>:     <span class="str">"naIkpQ_cIt0"</span>,     <span class="cm">keyword</span>
+  <span class="str">"bucket_sec"</span>:   <span class="num">14</span>,                <span class="cm">integer</span>
+  <span class="str">"search_text"</span>:  <span class="str">"person laptop Federal Reserve"</span>,
+  <span class="cm">                              ↑ text (BM25)</span>
+  <span class="str">"objects"</span>:  [<span class="str">"person"</span>, <span class="str">"laptop"</span>],  <span class="cm">keyword[]</span>
+  <span class="str">"entities"</span>: [                      <span class="cm">object[]</span>
+    { <span class="str">"text"</span>: <span class="str">"Federal Reserve"</span>, <span class="str">"label"</span>: <span class="str">"ORG"</span> }
+  ]
+}</pre>
+      </div>
+      <div>
+        <h3>search_text construction</h3>
+        <p style="font-size:.82rem;color:var(--muted);margin-bottom:12px;line-height:1.6">
+          The <code>search_text</code> field is the concatenation of all three signals — the single field BM25 searches over.
+        </p>
+        <pre><span class="cm"># object labels</span>  +  <span class="cm">entity text</span>  +  <span class="cm">transcript text</span>
+<span class="str">"person laptop"</span>  <span class="str">"Federal Reserve"</span>  <span class="str">"The economy grew by..."</span></pre>
+        <div style="margin-top:16px">
+          <h3>Write strategy</h3>
+          <pre><span class="cm"># client.index() with stable id = upsert</span>
+client.<span class="fn">index</span>(
+  index=<span class="str">"video_buckets"</span>,
+  id=<span class="fn">f</span><span class="str">"{video_id}:{bucket_sec}"</span>,
+  document=doc
+)</pre>
+        </div>
+        <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap">
+          <span class="badge badge-blue">workers/index_worker.py</span>
+          <span class="badge badge-orange">Elasticsearch 8.13</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 11 — Search API -->
+  <div class="slide" id="s10">
+    <div class="section-label">Stage 8</div>
+    <div class="slide-title">Search API — FastAPI</div>
+    <div class="divider"></div>
+    <div class="two-col">
+      <div>
+        <h3>Endpoints</h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Method + Path</th><th>Description</th></tr></thead>
+            <tbody>
+              <tr><td><code>GET /</code></td><td>Full HTML search page</td></tr>
+              <tr><td><code>GET /ui/search?q=</code></td><td>HTMX fragment (live search)</td></tr>
+              <tr><td><code>GET /search?q=</code></td><td>JSON search results</td></tr>
+              <tr><td><code>GET /clip/{id}/{sec}</code></td><td>FFmpeg 5-sec clip</td></tr>
+              <tr><td><code>GET /health</code></td><td>Liveness probe</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div style="margin-top:16px">
+          <h3>BM25 query with deduplication</h3>
+          <pre>es.<span class="fn">search</span>(
+  index=<span class="str">"video_buckets"</span>,
+  query={ <span class="str">"match"</span>: { <span class="str">"search_text"</span>: q } },
+  collapse={ <span class="str">"field"</span>: <span class="str">"video_id"</span> }  <span class="cm"># 1 result/video</span>
+)</pre>
+        </div>
+      </div>
+      <div>
+        <h3>Clip reconstruction</h3>
+        <pre><span class="cm"># src/clipper.py</span>
+<span class="cm"># 5-second window centred on bucket</span>
+start = <span class="fn">max</span>(<span class="num">0</span>, bucket_sec + <span class="num">0.5</span> - <span class="num">2.5</span>)
+
+<span class="cm"># FFmpeg re-encode for browser playback</span>
+<span class="kw">ffmpeg</span> -ss {start} -t 5 -i {source}
+  -c:v libx264 -c:a aac
+  -movflags +faststart
+  {output}</pre>
+        <ul class="feature-list" style="margin-top:12px">
+          <li>Cached on disk after first request</li>
+          <li>Subsequent plays served from <code>data/clips/</code></li>
+          <li>404 if source video missing; 500 if FFmpeg fails</li>
+        </ul>
+        <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap">
+          <span class="badge badge-blue">app/api.py</span>
+          <span class="badge badge-orange">FastAPI 0.11x</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 12 — UI -->
+  <div class="slide" id="s11">
+    <div class="section-label">Stage 9</div>
+    <div class="slide-title">HTML Search UI</div>
+    <div class="divider"></div>
+    <div class="two-col">
+      <div>
+        <h3>Live search with HTMX</h3>
+        <pre><span class="cm">&lt;!-- Search bar — live + button --&gt;</span>
+&lt;<span class="kw">form</span>
+  <span class="str">hx-get</span>=<span class="str">"/ui/search"</span>
+  <span class="str">hx-target</span>=<span class="str">"#results"</span>
+  <span class="str">hx-indicator</span>=<span class="str">"#spinner"</span>&gt;
+
+  &lt;<span class="kw">input</span>
+    <span class="str">hx-get</span>=<span class="str">"/ui/search"</span>
+    <span class="str">hx-trigger</span>=<span class="str">"input changed delay:500ms"</span>&gt;
+
+  &lt;<span class="kw">button</span> <span class="str">type</span>=<span class="str">"submit"</span>&gt;Search&lt;/<span class="kw">button</span>&gt;
+&lt;/<span class="kw">form</span>&gt;</pre>
+        <p style="font-size:.82rem;color:var(--muted);margin-top:10px;line-height:1.6">
+          HTMX swaps the <code>#results</code> div with the server-rendered fragment. No JavaScript framework, no npm.
+        </p>
+      </div>
+      <div>
+        <h3>Result card features</h3>
+        <ul class="feature-list" style="margin-bottom:16px">
+          <li>Inline <code>&lt;video&gt;</code> with <code>preload="none"</code> — clips fetched only on play</li>
+          <li>YOLO object tags per bucket</li>
+          <li>Named entity badges with type labels</li>
+          <li><code>search_text</code> snippet (first 250 chars)</li>
+          <li>BM25 relevance score + timestamp</li>
+          <li>ES diagnostic bar: host · index · result count</li>
+        </ul>
+        <h3>Key design decisions</h3>
+        <ul class="feature-list">
+          <li>HTMX served locally — no CDN SRI hash issues</li>
+          <li>Starlette ≥1.0 pinned — <code>TemplateResponse(request, name, ctx)</code></li>
+          <li>Dark Netflix-inspired theme (<code>--accent: #e50914</code>)</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 13 — Docker -->
+  <div class="slide" id="s12">
+    <div class="section-label">Infrastructure</div>
+    <div class="slide-title">Docker Compose Services</div>
+    <div class="divider"></div>
+    <div class="table-wrap" style="max-width:900px">
+      <table class="data-table">
+        <thead>
+          <tr><th>Service</th><th>Image</th><th>Profile</th><th>Role</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>redpanda</code></td><td>redpandadata/redpanda</td><td><em>always on</em></td><td>Kafka-compatible event bus</td></tr>
+          <tr><td><code>mongo</code></td><td>mongo:7.0</td><td><em>always on</em></td><td>Raw annotations + fused buckets</td></tr>
+          <tr><td><code>elasticsearch</code></td><td>elastic 8.13</td><td><em>always on</em></td><td>BM25 search index</td></tr>
+          <tr><td><code>api</code></td><td>Dockerfile.cpu</td><td><em>always on</em></td><td>FastAPI + Jinja2 UI</td></tr>
+          <tr><td><code>ner-worker</code></td><td>Dockerfile.cpu</td><td><em>always on</em></td><td>spaCy NER consumer</td></tr>
+          <tr><td><code>raw-annotation-sink</code></td><td>Dockerfile.cpu</td><td><em>always on</em></td><td>MongoDB persistence</td></tr>
+          <tr><td><code>index-worker</code></td><td>Dockerfile.cpu</td><td><em>always on</em></td><td>Elasticsearch indexer</td></tr>
+          <tr><td><code>ingest</code></td><td>Dockerfile.cpu</td><td><code>ingest</code></td><td>One-shot: discover videos</td></tr>
+          <tr><td><code>object-worker-cpu</code></td><td>Dockerfile.cpu-workers</td><td><code>cpu-workers</code></td><td>YOLO on CPU</td></tr>
+          <tr><td><code>transcription-worker-cpu</code></td><td>Dockerfile.cpu-workers</td><td><code>cpu-workers</code></td><td>Whisper int8 on CPU</td></tr>
+          <tr><td><code>bytewax-fusion-worker</code></td><td>Dockerfile.cpu</td><td><code>fusion</code></td><td>One-shot: temporal fusion</td></tr>
+          <tr><td><code>object-worker</code></td><td>Dockerfile.gpu</td><td><code>gpu-workers</code></td><td>YOLO on CUDA</td></tr>
+          <tr><td><code>transcription-worker</code></td><td>Dockerfile.gpu</td><td><code>gpu-workers</code></td><td>Whisper float16 on CUDA</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 14 — Tech stack -->
+  <div class="slide" id="s13">
+    <div class="section-label">Technology</div>
+    <div class="slide-title">Stack Choices & Rationale</div>
+    <div class="divider"></div>
+    <div class="table-wrap" style="max-width:880px">
+      <table class="data-table">
+        <thead><tr><th>Component</th><th>Choice</th><th>Why</th></tr></thead>
+        <tbody>
+          <tr><td>Event bus</td><td><strong>Redpanda</strong></td><td>Kafka-compatible, single binary, no ZooKeeper</td></tr>
+          <tr><td>Stream processing</td><td><strong>Bytewax</strong></td><td>Python-native, no JVM, integrates with model code</td></tr>
+          <tr><td>Storage</td><td><strong>MongoDB</strong></td><td>Schemaless for evolving annotation payloads</td></tr>
+          <tr><td>Search index</td><td><strong>Elasticsearch</strong></td><td>BM25 now; <code>dense_vector</code> fields ready for v2 CLIP</td></tr>
+          <tr><td>Object detection</td><td><strong>YOLO 11n</strong></td><td>Fast, accurate, well-maintained Python API</td></tr>
+          <tr><td>Transcription</td><td><strong>faster-whisper</strong></td><td>CTranslate2 backend, good timestamp resolution</td></tr>
+          <tr><td>NER</td><td><strong>spaCy sm</strong></td><td>Lightweight, fast, sufficient for PERSON/ORG/GPE/LOC</td></tr>
+          <tr><td>API</td><td><strong>FastAPI</strong></td><td>Async, typed, Jinja2 templating built in</td></tr>
+          <tr><td>UI</td><td><strong>HTMX</strong></td><td>Live search without a JS build step or Node.js</td></tr>
+          <tr><td>Clip reconstruction</td><td><strong>FFmpeg</strong></td><td>Accurate re-encode (<code>libx264+aac</code>) for browser playback</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 15 — Demo script -->
+  <div class="slide" id="s14">
+    <div class="section-label">Running it</div>
+    <div class="slide-title">Demo Script — 7 Phases</div>
+    <div class="divider"></div>
+    <div style="max-width:860px;width:100%;display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start">
+      <div>
+        <div style="margin-bottom:12px">
+          <pre><span class="cm"># Full end-to-end (CPU Docker, default)</span>
+<span class="kw">bash</span> scripts/demo.sh
+
+<span class="cm"># GPU annotation workers</span>
+<span class="kw">bash</span> scripts/demo.sh --gpu
+
+<span class="cm"># Skip Docker build</span>
+<span class="kw">bash</span> scripts/demo.sh --skip-build
+
+<span class="cm"># Re-fuse/re-index only</span>
+<span class="kw">bash</span> scripts/demo.sh --skip-annotation
+
+<span class="cm"># Wipe all data and start fresh</span>
+<span class="kw">bash</span> scripts/demo.sh --reset</pre>
+        </div>
+      </div>
+      <div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Phase</th><th>What happens</th></tr></thead>
+            <tbody>
+              <tr><td><span class="badge badge-red">0</span> Preflight</td><td>Checks Docker, .env, video files</td></tr>
+              <tr><td><span class="badge badge-blue">1</span> Build</td><td><code>docker compose build</code></td></tr>
+              <tr><td><span class="badge badge-blue">2</span> Services</td><td><code>docker compose up -d</code></td></tr>
+              <tr><td><span class="badge badge-orange">3</span> Ingest</td><td>One-shot ingest container</td></tr>
+              <tr><td><span class="badge badge-orange">4</span> Annotate</td><td>CPU or GPU Docker workers</td></tr>
+              <tr><td><span class="badge badge-green">5</span> Fusion</td><td>Bytewax one-shot container</td></tr>
+              <tr><td><span class="badge badge-green">6</span> Index</td><td>Wait for ES count to stabilise</td></tr>
+              <tr><td><span class="badge badge-green">7</span> UI</td><td>Open <code>localhost:8000</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 16 — Idempotency -->
+  <div class="slide" id="s15">
+    <div class="section-label">Design Principle</div>
+    <div class="slide-title">Idempotency Everywhere</div>
+    <div class="divider"></div>
+    <div class="body-text" style="margin-bottom:28px">
+      Every write operation in the pipeline uses a stable composite key — re-running any stage produces no duplicates.
+    </div>
+    <div class="table-wrap" style="max-width:800px">
+      <table class="data-table">
+        <thead><tr><th>Store</th><th>Collection / Index</th><th>Upsert key</th></tr></thead>
+        <tbody>
+          <tr><td>MongoDB</td><td><code>videos</code></td><td><code>video_id</code></td></tr>
+          <tr><td>MongoDB</td><td><code>raw_*_annotations</code></td><td><code>video_id + model + model_version + start_sec + end_sec</code></td></tr>
+          <tr><td>MongoDB</td><td><code>temporal_buckets</code></td><td><code>video_id + bucket_sec</code></td></tr>
+          <tr><td>Elasticsearch</td><td><code>video_buckets</code></td><td><code>{video_id}:{bucket_sec}</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div style="margin-top:24px;max-width:800px;width:100%">
+      <h3 style="font-size:.9rem;font-weight:600;margin-bottom:10px">Pipeline reset</h3>
+      <pre><span class="kw">bash</span> scripts/reset_pipeline.sh            <span class="cm"># delete ES index + Kafka topics</span>
+<span class="kw">bash</span> scripts/reset_pipeline.sh --mongo    <span class="cm"># also drop MongoDB collections</span>
+<span class="kw">bash</span> scripts/reset_pipeline.sh --hard     <span class="cm"># docker compose down -v (nuclear)</span></pre>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 17 — Search examples -->
+  <div class="slide" id="s16">
+    <div class="section-label">Using the UI</div>
+    <div class="slide-title">Example Search Queries</div>
+    <div class="divider"></div>
+    <div style="max-width:860px;width:100%;display:grid;grid-template-columns:1fr 1fr;gap:28px">
+      <div>
+        <h3 style="font-size:.85rem;font-weight:600;color:var(--muted);letter-spacing:.08em;text-transform:uppercase;margin-bottom:12px">By what was said</h3>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <div class="arch-box" style="font-size:.8rem;text-align:left;padding:8px 14px">billion dollars</div>
+          <div class="arch-box" style="font-size:.8rem;text-align:left;padding:8px 14px">presidential election campaign</div>
+          <div class="arch-box" style="font-size:.8rem;text-align:left;padding:8px 14px">climate change economy</div>
+          <div class="arch-box" style="font-size:.8rem;text-align:left;padding:8px 14px">artificial intelligence research</div>
+        </div>
+        <h3 style="font-size:.85rem;font-weight:600;color:var(--muted);letter-spacing:.08em;text-transform:uppercase;margin-top:18px;margin-bottom:12px">By named entity (NER)</h3>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <span class="badge badge-red">Elon Musk</span>
+          <span class="badge badge-orange">Tesla</span>
+          <span class="badge badge-blue">OpenAI</span>
+          <span class="badge badge-green">New York</span>
+          <span class="badge badge-purple">European Union</span>
+        </div>
+      </div>
+      <div>
+        <h3 style="font-size:.85rem;font-weight:600;color:var(--muted);letter-spacing:.08em;text-transform:uppercase;margin-bottom:12px">By visible object (YOLO)</h3>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:18px">
+          <span class="badge badge-orange">person</span>
+          <span class="badge badge-orange">laptop</span>
+          <span class="badge badge-orange">car</span>
+          <span class="badge badge-orange">phone</span>
+          <span class="badge badge-orange">chair</span>
+        </div>
+        <h3 style="font-size:.85rem;font-weight:600;color:var(--muted);letter-spacing:.08em;text-transform:uppercase;margin-bottom:12px">How BM25 works here</h3>
+        <p style="font-size:.82rem;color:var(--muted);line-height:1.65">
+          The <code>search_text</code> field for each 1-second bucket contains:
+          <br><br>
+          <strong>object labels</strong> from YOLO<br>
+          + <strong>entity names</strong> from spaCy<br>
+          + <strong>transcribed speech</strong> from Whisper
+          <br><br>
+          More matching terms in a bucket = higher BM25 score. One result per unique video (Elasticsearch collapse).
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 18 — v2 ideas -->
+  <div class="slide" id="s17">
+    <div class="section-label">Roadmap</div>
+    <div class="slide-title">v2 Ideas</div>
+    <div class="divider"></div>
+    <div class="cards">
+      <div class="card">
+        <div class="card-icon">🖼</div>
+        <h3>CLIP Embeddings</h3>
+        <p>Visual semantic search — find scenes by image similarity, not just object labels.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">🔀</div>
+        <h3>Hybrid Search</h3>
+        <p>BM25 + dense vector search in Elasticsearch. Fields already reserved in the mapping.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">✂️</div>
+        <h3>Shot Detection</h3>
+        <p>Detect scene boundaries for more meaningful clip units than fixed 1-second buckets.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">🔄</div>
+        <h3>Reranking</h3>
+        <p>Cross-encoder reranking over the top-k BM25 hits using a sentence transformer.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">👤</div>
+        <h3>Face Recognition</h3>
+        <p>Identify named characters across frames for cast-based scene search.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">📊</div>
+        <h3>Timeline UI</h3>
+        <p>Video timeline visualisation showing matched buckets inline in the result card.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ SLIDE 19 — End -->
+  <div class="slide" id="s18">
+    <div class="title-logo">🎬</div>
+    <div class="slide-title" style="font-size:2.6rem">All 12 Milestones Complete</div>
+    <div class="title-tagline">
+      A fully local, Dockerised, end-to-end multimodal video search pipeline
+      with a live search UI and FFmpeg clip reconstruction.
+    </div>
+    <div class="title-meta" style="flex-direction:column;align-items:center;gap:8px">
+      <code style="font-size:.9rem;color:#c9d1d9">bash scripts/demo.sh</code>
+      <span style="font-size:.8rem;color:var(--muted)">then open <strong>http://localhost:8000</strong></span>
+    </div>
+  </div>
+
+</div><!-- /deck -->
+
+<!-- Nav -->
+<div class="nav">
+  <button id="btn-prev">← Prev</button>
+  <span class="slide-counter" id="counter">1 / 19</span>
+  <button id="btn-next">Next →</button>
+</div>
+
+<div class="kbd-hint">← → arrow keys to navigate</div>
+
+<script>
+  const slides = Array.from(document.querySelectorAll('.slide'));
+  const total  = slides.length;
+  let cur = 0;
+
+  const progress = document.getElementById('progress');
+  const counter  = document.getElementById('counter');
+  const btnPrev  = document.getElementById('btn-prev');
+  const btnNext  = document.getElementById('btn-next');
+
+  function go(n) {
+    slides[cur].classList.remove('active');
+    slides[cur].classList.add('prev');
+    setTimeout(() => slides[cur].classList.remove('prev'), 400);
+    cur = Math.max(0, Math.min(total - 1, n));
+    slides[cur].classList.add('active');
+    progress.style.width = ((cur + 1) / total * 100) + '%';
+    counter.textContent  = (cur + 1) + ' / ' + total;
+    btnPrev.disabled = cur === 0;
+    btnNext.disabled = cur === total - 1;
+  }
+
+  btnPrev.addEventListener('click', () => go(cur - 1));
+  btnNext.addEventListener('click', () => go(cur + 1));
+  document.addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown')  go(cur + 1);
+    if (e.key === 'ArrowLeft'  || e.key === 'ArrowUp')    go(cur - 1);
+  });
+
+  go(0);
+</script>
+</body>
+</html>

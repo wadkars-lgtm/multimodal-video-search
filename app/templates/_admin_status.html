@@ -1,0 +1,28 @@
+<div class="status-items">
+  <div class="status-item">
+    <span class="status-label">Elasticsearch</span>
+    {% if es.status == "ok" %}
+      <span class="status-val status-ok">{{ es.bucket_count }} buckets</span>
+    {% elif es.status == "no_index" %}
+      <span class="status-val status-warn">no index</span>
+    {% else %}
+      <span class="status-val status-err">error</span>
+    {% endif %}
+  </div>
+  <div class="status-item">
+    <span class="status-label">Videos on disk</span>
+    <span class="status-val">{{ video_count }} files</span>
+  </div>
+  {% for name, state in workers.items() %}
+  <div class="status-item">
+    <span class="status-label">{{ name }}</span>
+    {% if "running" in state %}
+      <span class="status-val status-ok">{{ state }}</span>
+    {% elif "exited" in state %}
+      <span class="status-val status-warn">{{ state }}</span>
+    {% else %}
+      <span class="status-val status-muted">{{ state }}</span>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>

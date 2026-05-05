@@ -227,3 +227,37 @@ data/videos/*         # input videos — large binaries, not committed
 !data/videos/.gitkeep
 .idea/                # JetBrains IDE files
 *.pt                  # YOLO / PyTorch model weights downloaded at runtime
+.idea/deployment.xml
+.idea/inspectionProfiles/profiles_settings.xml
+.idea/misc.xml
+.idea/modules.xml
+.idea/multimodal-video-search.iml
+.idea/vcs.xml
+.claude/settings.local.json
+data/clips/CVwwYxZzlSM_95.mp4
+data/clips/eAwtbDkp9WY_35.mp4
+data/clips/Jk3UBPFg8AE_41.mp4
+data/clips/Mj9IA9tTfio_47.mp4
+data/clips/Mj9IA9tTfio_52.mp4
+data/clips/o0SV9cBcNVQ_118.mp4
+data/clips/o0SV9cBcNVQ_127.mp4
+data/clips/o0SV9cBcNVQ_139.mp4
+data/clips/ONH-pxBMJu4_72.mp4
+data/clips/PLl99DlL6b4_25.mp4
+data/clips/PLl99DlL6b4_58.mp4
+data/clips/Uw2evtnTm2c_73.mp4
+data/clips/Wc8GlIT1ZzU_22.mp4
+data/clips/WdehPsCJab8_105.mp4
+data/videos/-pYA8Nu2dDM.mp4
+data/videos/.yt_dlp_archive
+data/videos/bSMxl1V8FSg.mp4
+data/videos/CVwwYxZzlSM.mp4
+data/videos/Jk3UBPFg8AE.mp4
+data/videos/o0SV9cBcNVQ.mp4
+data/videos/oOmk_cbHxZk.mp4
+data/videos/qeY1mkXqKgk.mp4
+data/videos/tsk-SMXVy88.mp4
+data/videos/Uw2evtnTm2c.mp4
+data/videos/WdehPsCJab8.mp4
+.env
+yolo11n.pt

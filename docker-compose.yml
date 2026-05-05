@@ -84,8 +84,15 @@ services:
       REDPANDA_BROKERS: redpanda:9092
       MONGO_URI: mongodb://mongo:27017
       ES_HOST: http://elasticsearch:9200
+      DATA_DIR: /data/videos
+      CLIPS_DIR: /data/clips
+      MOVIES_CONFIG: /app/config/movies.txt
+      COMPOSE_PROJECT_NAME: multimodal-video-search
     volumes:
       - ./data:/data
+      - ./config/movies.txt:/app/config/movies.txt:ro   # live-reload: edit on host, reflected immediately
+      - /var/run/docker.sock:/var/run/docker.sock        # admin UI: manage containers
+      - hf_cache:/root/.cache/huggingface                # persist Whisper model across restarts
     depends_on:
       elasticsearch:
         condition: service_healthy
@@ -94,6 +101,220 @@ services:
       redpanda:
         condition: service_healthy
 
+  # ---------------------------------------------------------------------------
+  # CPU workers — managed by the admin UI as Python subprocesses inside the
+  # api container.  These Docker service definitions exist for reference /
+  # standalone use only; they are NOT started by `docker compose up`.
+  # ---------------------------------------------------------------------------
+  ner-worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.cpu
+    command: python -m workers.ner_worker
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      REDPANDA_BROKERS: redpanda:9092
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    profiles:
+      - docker-workers
+
+  raw-annotation-sink:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.cpu
+    command: python -m workers.raw_annotation_sink
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      REDPANDA_BROKERS: redpanda:9092
+      MONGO_URI: mongodb://mongo:27017
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      mongo:
+        condition: service_started
+    profiles:
+      - docker-workers
+
+  bytewax-fusion-worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.cpu
+    command: python -m fusion.bytewax_fusion
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      REDPANDA_BROKERS: redpanda:9092
+      MONGO_URI: mongodb://mongo:27017
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      mongo:
+        condition: service_started
+    # One-shot: reads annotation topics to end-of-stream, fuses into buckets, exits.
+    # Run explicitly after annotation workers have finished:
+    #   docker compose --profile fusion run --rm bytewax-fusion-worker
+    profiles:
+      - fusion
+
+  # ---------------------------------------------------------------------------
+  # One-shot pipeline trigger (added Milestone 11)
+  # ---------------------------------------------------------------------------
+  ingest:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.cpu
+    command: python -m pipelines.ingest_videos
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      REDPANDA_BROKERS: redpanda:9092
+      MONGO_URI: mongodb://mongo:27017
+      DATA_DIR: /data/videos
+    volumes:
+      - ./data:/data
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      mongo:
+        condition: service_started
+    # One-shot: discovers videos, writes to MongoDB, emits video.ingested events.
+    # Run explicitly:
+    #   docker compose --profile ingest run --rm ingest
+    profiles:
+      - ingest
+
+  index-worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.cpu
+    command: python -m workers.index_worker
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      REDPANDA_BROKERS: redpanda:9092
+      ES_HOST: http://elasticsearch:9200
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    profiles:
+      - docker-workers
+
+  # ---------------------------------------------------------------------------
+  # CPU annotation workers (no NVIDIA runtime required)
+  # ---------------------------------------------------------------------------
+  object-worker-cpu:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.cpu-workers
+    command: python -m workers.object_worker
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      REDPANDA_BROKERS: redpanda:9092
+      MONGO_URI: mongodb://mongo:27017
+      DATA_DIR: /data/videos
+      YOLO_DEVICE: cpu
+    volumes:
+      - ./data:/data
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    profiles:
+      - cpu-workers
+
+  transcription-worker-cpu:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.cpu-workers
+    command: python -m workers.transcription_worker
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      REDPANDA_BROKERS: redpanda:9092
+      MONGO_URI: mongodb://mongo:27017
+      DATA_DIR: /data/videos
+      WHISPER_DEVICE: cpu
+      WHISPER_COMPUTE_TYPE: int8
+    volumes:
+      - ./data:/data
+      - hf_cache:/root/.cache/huggingface   # persists model across hard resets
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    profiles:
+      - cpu-workers
+
+  # ---------------------------------------------------------------------------
+  # GPU workers (added Milestone 3+)
+  # ---------------------------------------------------------------------------
+  object-worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.gpu
+    command: python -m workers.object_worker
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      REDPANDA_BROKERS: redpanda:9092
+      MONGO_URI: mongodb://mongo:27017
+      DATA_DIR: /data/videos
+    volumes:
+      - ./data:/data
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    profiles:
+      - gpu-workers
+
+  transcription-worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.gpu
+    command: python -m workers.transcription_worker
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      REDPANDA_BROKERS: redpanda:9092
+      MONGO_URI: mongodb://mongo:27017
+      DATA_DIR: /data/videos
+    volumes:
+      - ./data:/data
+      - hf_cache:/root/.cache/huggingface   # persists model across hard resets
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    profiles:
+      - gpu-workers
+
 # -----------------------------------------------------------------------------
 # Named volumes
 # -----------------------------------------------------------------------------
@@ -101,3 +322,4 @@ volumes:
   redpanda_data:
   mongo_data:
   es_data:
+  hf_cache:    # HuggingFace model cache — survives hard resets (docker compose down -v skips this)

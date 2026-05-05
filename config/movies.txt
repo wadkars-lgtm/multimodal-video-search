@@ -1,0 +1,8 @@
+# Movies available in the pipeline.
+# One movie name per line. Blank lines and lines starting with # are ignored.
+# Edit this file to add or remove movies — changes are picked up immediately
+# by the admin UI (no restart needed) because the file is read on every request.
+
+Forrest Gump
+The Shawshank Redemption
+Sleepless in Seattle

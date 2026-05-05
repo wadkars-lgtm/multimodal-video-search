@@ -1,0 +1,108 @@
+{% if query %}
+{# ------------------------------------------------------------------ #}
+{# Status bar — always shown so the user knows what happened          #}
+{# ------------------------------------------------------------------ #}
+<div class="search-status {% if error %}search-status--error{% elif hits %}search-status--ok{% else %}search-status--empty{% endif %}">
+  <span class="status-query">&#128269; &ldquo;{{ query }}&rdquo;</span>
+
+  {% if error %}
+    <span class="status-detail status-error-text">
+      Elasticsearch error &mdash; {{ error }}
+    </span>
+  {% elif hits %}
+    <span class="status-detail">
+      {{ hits|length }} unique video{{ 's' if hits|length != 1 else '' }}
+      {% if total > hits|length %}
+        &mdash; from {{ total }} matching second{{ 's' if total != 1 else '' }}
+      {% endif %}
+    </span>
+  {% else %}
+    <span class="status-detail">No results found</span>
+  {% endif %}
+
+  {% if es_info %}
+  <span class="status-es">
+    ES&nbsp;{{ es_info.host }}&nbsp;&middot;&nbsp;index:&nbsp;<code>{{ es_info.index }}</code>
+  </span>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if error %}
+{# ------------------------------------------------------------------ #}
+{# Error detail panel                                                  #}
+{# ------------------------------------------------------------------ #}
+<div class="error-panel">
+  <p class="error-heading">Search failed</p>
+  <pre class="error-body">{{ error }}</pre>
+  <p class="error-hint">
+    Common causes:
+    <br>&#8226; Elasticsearch is not running &mdash; check <code>docker compose ps</code>
+    <br>&#8226; Index does not exist yet &mdash; run the pipeline first
+    <br>&#8226; Wrong ES_HOST in .env &mdash; default is <code>http://localhost:9200</code>
+  </p>
+</div>
+
+{% elif hits %}
+{# ------------------------------------------------------------------ #}
+{# Result cards                                                        #}
+{# ------------------------------------------------------------------ #}
+<div class="results-grid">
+  {% for hit in hits %}
+  <article class="result-card">
+
+    <div class="card-header">
+      <span class="video-id" title="video_id">{{ hit.video_id }}</span>
+      <span class="bucket-badge">@ {{ hit.bucket_sec }}s</span>
+      <span class="score-badge" title="BM25 relevance score">{{ hit.score }}</span>
+    </div>
+
+    <div class="video-wrapper">
+      <video
+        src="/clip/{{ hit.video_id }}/{{ hit.bucket_sec }}"
+        controls
+        preload="none"
+        width="100%"
+      ></video>
+    </div>
+
+    {% if hit.objects %}
+    <div class="tag-row">
+      <span class="tag-group-label">Objects</span>
+      {% for obj in hit.objects %}
+      <span class="tag tag-obj">{{ obj }}</span>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if hit.entities %}
+    <div class="tag-row">
+      <span class="tag-group-label">Entities</span>
+      {% for ent in hit.entities %}
+      <span class="tag tag-ent" title="{{ ent.label }}">{{ ent.text }}</span>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if hit.search_text %}
+    <p class="search-text-snippet">
+      {{ hit.search_text[:250] }}{% if hit.search_text|length > 250 %}&hellip;{% endif %}
+    </p>
+    {% endif %}
+
+  </article>
+  {% endfor %}
+</div>
+
+{% elif query %}
+{# ------------------------------------------------------------------ #}
+{# No results                                                          #}
+{# ------------------------------------------------------------------ #}
+<div class="no-results">
+  <p>No results for &ldquo;<strong>{{ query }}</strong>&rdquo;</p>
+  <p class="no-results-hint">
+    Try broader terms, or check that the pipeline has run and the index
+    has documents (<code>curl http://localhost:9200/video_buckets/_count</code>).
+  </p>
+</div>
+{% endif %}

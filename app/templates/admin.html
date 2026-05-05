@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pipeline Admin — VideoSearch</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/htmx.min.js"></script>
+  <style>
+    /* ── Admin-specific overrides ── */
+    .admin-main { max-width: 1400px; }
+
+    .status-bar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 0.75rem 1rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .status-items {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1.25rem;
+      align-items: center;
+    }
+
+    .status-item {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.82rem;
+    }
+
+    .status-label {
+      color: var(--text-muted);
+    }
+
+    .status-val        { font-weight: 600; color: var(--text); }
+    .status-ok         { color: #4caf50; }
+    .status-warn       { color: #ff9800; }
+    .status-err        { color: #f44336; }
+    .status-muted      { color: var(--text-muted); }
+
+    /* ── Stage grid ── */
+    .stage-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+      gap: 1.25rem;
+    }
+
+    .stage-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .stage-card--danger {
+      border-color: #5a1a1a;
+    }
+
+    .stage-header {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .stage-num {
+      background: var(--accent);
+      color: #fff;
+      font-size: 0.72rem;
+      font-weight: 700;
+      width: 1.4rem;
+      height: 1.4rem;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .stage-card--danger .stage-num {
+      background: #8b0000;
+    }
+
+    .stage-header h2 {
+      font-size: 0.95rem;
+      font-weight: 600;
+    }
+
+    .stage-body {
+      padding: 0.85rem 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+
+    .stage-desc {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      line-height: 1.5;
+    }
+
+    /* Form fields */
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+
+    .field-group label {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    .field-row {
+      display: flex;
+      gap: 0.65rem;
+    }
+
+    .field-row .field-group {
+      flex: 1;
+    }
+
+    .admin-input {
+      background: #2a2a2a;
+      border: 1px solid #444;
+      border-radius: 4px;
+      color: var(--text);
+      font-size: 0.85rem;
+      font-family: var(--font);
+      padding: 0.4rem 0.6rem;
+      width: 100%;
+      outline: none;
+    }
+
+    .admin-input:focus {
+      border-color: var(--accent);
+    }
+
+    /* Buttons */
+    .btn-row {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .stage-btn {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 4px;
+      padding: 0.45rem 1.1rem;
+      font-size: 0.85rem;
+      font-weight: 600;
+      font-family: var(--font);
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+
+    .stage-btn:hover { background: #ff1a26; }
+
+    .stage-btn--secondary {
+      background: #333;
+      color: var(--text);
+    }
+
+    .stage-btn--secondary:hover { background: #444; }
+
+    .stage-btn--danger {
+      background: #8b0000;
+    }
+
+    .stage-btn--danger:hover { background: #b00000; }
+
+    /* Checkboxes */
+    .check-group {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+
+    .check-group label {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      cursor: pointer;
+    }
+
+    .check-group input[type="checkbox"] {
+      accent-color: var(--accent);
+    }
+
+    /* Log output area */
+    .log-area {
+      margin: 0;
+      padding: 0.65rem 0.85rem;
+      border-top: 1px solid var(--border);
+      background: #0d0d0d;
+      font-size: 0.72rem;
+      font-family: 'Consolas', 'Courier New', monospace;
+      color: #aaa;
+      white-space: pre-wrap;
+      word-break: break-all;
+      overflow-y: auto;
+      max-height: 180px;
+      min-height: 60px;
+      border-radius: 0 0 var(--radius) var(--radius);
+      flex: 1;
+    }
+
+    .log-area:empty::before {
+      content: 'No output yet.';
+      color: #555;
+    }
+
+    /* Worker live-log links */
+    .worker-links {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      margin-top: 0.1rem;
+    }
+
+    .worker-links-label {
+      font-size: 0.72rem;
+      color: var(--text-muted);
+    }
+
+    .worker-link {
+      font-size: 0.75rem;
+      color: #7ec8e3;
+      cursor: pointer;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+
+    .worker-link:hover { color: #aaddee; }
+
+    /* Back link */
+    .back-link {
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 0.85rem;
+    }
+
+    .back-link:hover { color: var(--text); }
+
+    @media (max-width: 600px) {
+      .stage-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <h1 class="logo">&#9881; Pipeline Admin</h1>
+      <p class="tagline">Manage downloads &middot; ingestion &middot; annotation &middot; indexing</p>
+      <nav class="header-nav"><a href="/" class="nav-link">&#9654; Search UI</a></nav>
+    </div>
+  </header>
+
+  <main class="main admin-main">
+
+    <!-- Status bar — refreshes every 5 s via HTMX -->
+    <div class="status-bar"
+         hx-get="/admin/status-html"
+         hx-trigger="load, every 5s"
+         hx-swap="innerHTML">
+      <div class="status-items"><span class="status-muted">Loading status…</span></div>
+    </div>
+
+    <div class="stage-grid">
+
+      <!-- ── 1. Download ── -->
+      <div class="stage-card">
+        <div class="stage-header">
+          <span class="stage-num">1</span>
+          <h2>Download Videos</h2>
+        </div>
+        <div class="stage-body">
+          <p class="stage-desc">
+            Search YouTube via yt-dlp and save MP4s with audio to
+            <code style="color:#888;font-size:0.78rem">data/videos/</code>.
+            Movies come from <code style="color:#888;font-size:0.78rem">config/movies.txt</code>.
+          </p>
+          <form id="download-form">
+            <div class="field-group" style="margin-bottom:0.5rem">
+              <label>Movie</label>
+              <select id="download-movie" name="movie_name" class="admin-input">
+                <option value="">Loading…</option>
+              </select>
+            </div>
+            <div class="field-row" style="margin-bottom:0.65rem">
+              <div class="field-group">
+                <label>Count</label>
+                <input name="count" type="number" class="admin-input" value="5" min="1" max="50">
+              </div>
+              <div class="field-group">
+                <label>Max duration (s)</label>
+                <input name="max_duration" type="number" class="admin-input" value="180" min="10" max="600">
+              </div>
+            </div>
+            <button type="button" class="stage-btn"
+                    onclick="runFormJob('download-form', '/admin/download', 'log-download')">
+              Download
+            </button>
+          </form>
+        </div>
+        <pre id="log-download" class="log-area"></pre>
+      </div>
+
+      <!-- ── 2. Ingest ── -->
+      <div class="stage-card">
+        <div class="stage-header">
+          <span class="stage-num">2</span>
+          <h2>Ingest Videos</h2>
+        </div>
+        <div class="stage-body">
+          <p class="stage-desc">
+            Read videos from MongoDB and emit
+            <code style="color:#888;font-size:0.78rem">video.ingested</code>
+            events to Redpanda.
+          </p>
+          <div class="field-group" style="margin-bottom:0.5rem">
+            <label>Movie</label>
+            <select id="ingest-movie" class="admin-input">
+              <option value="">Loading…</option>
+            </select>
+          </div>
+          <button class="stage-btn" onclick="ingestSelected()">Ingest</button>
+        </div>
+        <pre id="log-ingest" class="log-area"></pre>
+      </div>
+
+      <!-- ── 3. Annotate ── -->
+      <div class="stage-card">
+        <div class="stage-header">
+          <span class="stage-num">3</span>
+          <h2>Annotate (CV + ASR + NER)</h2>
+        </div>
+        <div class="stage-body">
+          <p class="stage-desc">
+            Runs YOLO, Whisper, and spaCy directly as Python subprocesses —
+            no Docker needed. Stop them once all videos are processed.
+          </p>
+          <div class="btn-row">
+            <button class="stage-btn"
+                    onclick="runJob('/admin/annotate/start', {}, 'log-annotate')">
+              Start Workers
+            </button>
+            <button class="stage-btn stage-btn--secondary"
+                    onclick="runJob('/admin/annotate/stop', {}, 'log-annotate')">
+              Stop Workers
+            </button>
+          </div>
+          <div class="worker-links">
+            <span class="worker-links-label">Live logs:</span>
+            <a class="worker-link" onclick="watchWorker('object-worker', 'log-annotate')">object</a>
+            <a class="worker-link" onclick="watchWorker('transcription-worker', 'log-annotate')">transcription</a>
+            <a class="worker-link" onclick="watchWorker('ner-worker', 'log-annotate')">ner</a>
+            <a class="worker-link" onclick="watchWorker('raw-annotation-sink', 'log-annotate')">sink</a>
+          </div>
+        </div>
+        <pre id="log-annotate" class="log-area"></pre>
+      </div>
+
+      <!-- ── 4. Fuse ── -->
+      <div class="stage-card">
+        <div class="stage-header">
+          <span class="stage-num">4</span>
+          <h2>Fuse Buckets</h2>
+        </div>
+        <div class="stage-body">
+          <p class="stage-desc">
+            Runs Bytewax temporal fusion as a Python subprocess. Reads all raw
+            annotation records from MongoDB, merges them into 1-second buckets,
+            and emits
+            <code style="color:#888;font-size:0.78rem">bucket.fused</code>
+            events. Exits when done.
+          </p>
+          <button class="stage-btn"
+                  onclick="runJob('/admin/fuse', {}, 'log-fuse')">
+            Run Fusion
+          </button>
+          <div class="worker-links">
+            <span class="worker-links-label">Live logs:</span>
+            <a class="worker-link" onclick="watchWorker('fuse-worker', 'log-fuse')">fuse-worker</a>
+          </div>
+        </div>
+        <pre id="log-fuse" class="log-area"></pre>
+      </div>
+
+      <!-- ── 5. Index ── -->
+      <div class="stage-card">
+        <div class="stage-header">
+          <span class="stage-num">5</span>
+          <h2>Index Worker</h2>
+        </div>
+        <div class="stage-body">
+          <p class="stage-desc">
+            Long-running Python worker that consumes
+            <code style="color:#888;font-size:0.78rem">bucket.fused</code>
+            and writes to Elasticsearch. Start it after fusion; stop it once indexing is complete.
+          </p>
+          <div class="btn-row">
+            <button class="stage-btn"
+                    onclick="runJob('/admin/index/start', {}, 'log-index')">
+              Start
+            </button>
+            <button class="stage-btn stage-btn--secondary"
+                    onclick="runJob('/admin/index/stop', {}, 'log-index')">
+              Stop
+            </button>
+          </div>
+          <div class="worker-links">
+            <span class="worker-links-label">Live logs:</span>
+            <a class="worker-link" onclick="watchWorker('index-worker', 'log-index')">index-worker</a>
+          </div>
+        </div>
+        <pre id="log-index" class="log-area"></pre>
+      </div>
+
+      <!-- ── 6. Reset ── -->
+      <div class="stage-card stage-card--danger">
+        <div class="stage-header">
+          <span class="stage-num">!</span>
+          <h2>Reset Pipeline</h2>
+        </div>
+        <div class="stage-body">
+          <p class="stage-desc">
+            Delete selected data to re-run the pipeline from scratch.
+            This is irreversible.
+          </p>
+          <div class="check-group">
+            <label><input type="checkbox" id="reset-es" checked>
+              Delete Elasticsearch index (<code style="font-size:0.78rem">video_buckets</code>)
+            </label>
+            <label><input type="checkbox" id="reset-topics" checked>
+              Delete all Kafka topics
+            </label>
+            <label><input type="checkbox" id="reset-mongo">
+              Clear MongoDB collections
+            </label>
+            <label><input type="checkbox" id="reset-movies" checked>
+              Clear movies registry (<code style="font-size:0.78rem">movies</code> collection)
+            </label>
+            <label><input type="checkbox" id="reset-videos">
+              Delete videos from <code style="font-size:0.78rem">data/videos/</code>
+            </label>
+          </div>
+          <button class="stage-btn stage-btn--danger"
+                  onclick="confirmReset()">
+            Reset
+          </button>
+        </div>
+        <pre id="log-reset" class="log-area"></pre>
+      </div>
+
+    </div><!-- /stage-grid -->
+  </main>
+
+  <footer class="site-footer">
+    <p>Multimodal Video Search &mdash; Pipeline Admin</p>
+  </footer>
+
+  <script>
+    /* ── Job runner helpers ── */
+
+    async function runJob(endpoint, extraParams, logId) {
+      const logEl = document.getElementById(logId);
+      logEl.textContent = '▶ Starting…\n';
+
+      const url = new URL(endpoint, window.location.origin);
+      Object.entries(extraParams).forEach(([k, v]) => url.searchParams.set(k, String(v)));
+
+      let resp;
+      try {
+        resp = await fetch(url, { method: 'POST' });
+      } catch (err) {
+        logEl.textContent += 'Network error: ' + err + '\n';
+        return;
+      }
+      if (!resp.ok) {
+        const text = await resp.text();
+        logEl.textContent += 'Error ' + resp.status + ': ' + text + '\n';
+        return;
+      }
+      const { job_id } = await resp.json();
+      streamLog(job_id, logId);
+    }
+
+    async function runFormJob(formId, endpoint, logId) {
+      const form = document.getElementById(formId);
+      const logEl = document.getElementById(logId);
+      logEl.textContent = '▶ Starting…\n';
+
+      const url = new URL(endpoint, window.location.origin);
+      new FormData(form).forEach((v, k) => url.searchParams.set(k, v));
+
+      let resp;
+      try {
+        resp = await fetch(url, { method: 'POST' });
+      } catch (err) {
+        logEl.textContent += 'Network error: ' + err + '\n';
+        return;
+      }
+      if (!resp.ok) {
+        const text = await resp.text();
+        logEl.textContent += 'Error ' + resp.status + ': ' + text + '\n';
+        return;
+      }
+      const { job_id } = await resp.json();
+      streamLog(job_id, logId);
+    }
+
+    function streamLog(jobId, logId) {
+      const logEl = document.getElementById(logId);
+      const es = new EventSource('/admin/logs/' + jobId);
+      es.onmessage = function(e) {
+        if (e.data === '[DONE]') {
+          es.close();
+          logEl.textContent += '✓ Done.\n';
+          loadConfigMovies();  // re-read config file after any job (handles mid-session edits)
+          return;
+        }
+        logEl.textContent += e.data + '\n';
+        logEl.scrollTop = logEl.scrollHeight;
+      };
+      es.onerror = function() {
+        es.close();
+        logEl.textContent += '[stream closed]\n';
+      };
+    }
+
+    /* Watch live output from a long-running worker */
+    let _workerStream = null;
+
+    function watchWorker(workerName, logId) {
+      if (_workerStream) { _workerStream.close(); }
+      const logEl = document.getElementById(logId);
+      logEl.textContent = '▶ Watching ' + workerName + '…\n';
+      _workerStream = new EventSource('/admin/worker-logs/' + workerName);
+      _workerStream.onmessage = function(e) {
+        logEl.textContent += e.data + '\n';
+        logEl.scrollTop = logEl.scrollHeight;
+      };
+      _workerStream.onerror = function() {
+        _workerStream.close();
+        logEl.textContent += '[stream closed]\n';
+      };
+    }
+
+    function confirmReset() {
+      const deleteEs     = document.getElementById('reset-es').checked;
+      const deleteTopics = document.getElementById('reset-topics').checked;
+      const deleteMongo  = document.getElementById('reset-mongo').checked;
+      const deleteMovies = document.getElementById('reset-movies').checked;
+      const deleteVideos = document.getElementById('reset-videos').checked;
+
+      if (!deleteEs && !deleteTopics && !deleteMongo && !deleteMovies && !deleteVideos) {
+        alert('Select at least one thing to delete.');
+        return;
+      }
+
+      const targets = [];
+      if (deleteEs)     targets.push('Elasticsearch index');
+      if (deleteTopics) targets.push('Kafka topics');
+      if (deleteMongo)  targets.push('MongoDB collections');
+      if (deleteMovies) targets.push('movies registry');
+      if (deleteVideos) targets.push('videos in data/videos/');
+
+      if (!confirm('Delete: ' + targets.join(', ') + '?\n\nThis cannot be undone.')) return;
+
+      runJob('/admin/reset', {
+        delete_es:     deleteEs,
+        delete_topics: deleteTopics,
+        delete_mongo:  deleteMongo,
+        delete_movies: deleteMovies,
+        delete_videos: deleteVideos,
+      }, 'log-reset');
+    }
+
+    /* ── Movie dropdowns — populated from config/movies.txt via API ── */
+
+    async function loadConfigMovies() {
+      let movies = [];
+      try {
+        const resp = await fetch('/admin/config/movies');
+        movies = await resp.json();
+      } catch(e) {
+        console.warn('Could not load movies config:', e);
+      }
+
+      // Download dropdown — one option per movie (no "All")
+      const dlSel = document.getElementById('download-movie');
+      if (dlSel) {
+        const dlVal = dlSel.value;
+        dlSel.innerHTML = movies.length
+          ? movies.map(m => `<option value="${m}">${m}</option>`).join('')
+          : '<option value="">No movies configured</option>';
+        // Restore previous selection if still valid
+        if (movies.includes(dlVal)) dlSel.value = dlVal;
+      }
+
+      // Ingest dropdown — "All" first, then one option per movie
+      const inSel = document.getElementById('ingest-movie');
+      if (inSel) {
+        const inVal = inSel.value;
+        inSel.innerHTML = '<option value="">All</option>' +
+          movies.map(m => `<option value="${m}">${m}</option>`).join('');
+        if (inVal && movies.includes(inVal)) inSel.value = inVal;
+      }
+    }
+
+    function ingestSelected() {
+      const sel = document.getElementById('ingest-movie');
+      const val = sel ? sel.value.trim() : '';
+      // Empty value means "All" was selected
+      runJob('/admin/ingest', val ? { movie_name: val } : {}, 'log-ingest');
+    }
+
+    // Populate dropdowns on page load.
+    loadConfigMovies();
+  </script>
+</body>
+</html>

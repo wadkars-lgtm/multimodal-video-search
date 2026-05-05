@@ -1,9 +1,12 @@
 # Dockerfile.cpu
-# Base image for CPU-only containers: API, NER worker, raw-annotation-sink,
-# index-worker, and bytewax-fusion-worker.
+# API image — serves the search UI, admin UI, and manages all pipeline workers
+# as Python subprocesses (no separate worker containers needed).
+#
+# Installs the full workers extra so the admin UI can start YOLO, Whisper,
+# spaCy, Bytewax, and the index worker directly via sys.executable.
 #
 # Build context is the repo root:
-#   docker build -f docker/Dockerfile.cpu -t mvs-cpu .
+#   docker build -f docker/Dockerfile.cpu -t mvs-api .
 
 FROM python:3.11-slim
 
@@ -15,19 +18,39 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy project definition first — better layer caching when only code changes.
+# ── Dependency install (cached until pyproject.toml changes) ──────────────────
 COPY pyproject.toml README.md ./
 
-# Copy all first-party packages.
+# Create empty package stubs so Hatchling can resolve all extras and pip can
+# install every third-party dependency without the real source code being present.
+# The editable install records a .pth pointing to /app — when the real source is
+# copied in below, imports automatically pick up the real files.
+RUN mkdir -p src app pipelines workers fusion scripts && \
+    touch src/__init__.py app/__init__.py \
+          pipelines/__init__.py workers/__init__.py fusion/__init__.py
+
+# Step 1 — CPU-only PyTorch.
+# Install this BEFORE ultralytics / faster-whisper so pip sees torch as already
+# satisfied and does NOT pull in the CUDA-enabled wheel (which drags in 2 GB of
+# nvidia_cu* packages that are useless on a CPU-only container).
+RUN pip install --no-cache-dir \
+        torch torchvision \
+        --index-url https://download.pytorch.org/whl/cpu
+
+# Step 2 — Everything else.
+# torch is already present (CPU build), so pip will not upgrade it to CUDA.
+RUN pip install --no-cache-dir -e ".[workers,ui]"
+
+# Download the spaCy NER model at build time so the container starts instantly.
+RUN python -m spacy download en_core_web_sm
+
+# ── Source copy (fast layer — only invalidated by code changes) ───────────────
 COPY src/       src/
 COPY app/       app/
 COPY pipelines/ pipelines/
 COPY workers/   workers/
 COPY fusion/    fusion/
-
-# Install the project with UI extras (Jinja2, aiofiles, python-multipart).
-# Workers extras (YOLO, Whisper, Bytewax) are intentionally excluded here.
-RUN pip install --no-cache-dir -e ".[ui]"
+COPY scripts/   scripts/
 
 EXPOSE 8000
 
