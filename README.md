@@ -69,13 +69,13 @@ pip install -e ".[workers,ui]"
 docker compose up -d --build
 ```
 
-This builds the API image and starts all services:
+This builds the API image and starts the infrastructure and API service:
 
 | Service | Port | Role |
 |---|---|---|
 | `redpanda` | 19092 | Kafka-compatible event bus |
 | `redpanda-console` | 8080 | Event bus UI |
-| `mongo` | 27017 | Raw annotations + fused buckets |
+| `mongo` | 27017 | Raw annotations store |
 | `elasticsearch` | 9200 | BM25 search index |
 | `api` | 8000 | FastAPI — search UI, admin UI, pipeline workers |
 
@@ -160,41 +160,43 @@ pipelines/ingest_videos.py ──► video.ingested (Redpanda)
                                         ▼
                                annotation.entities
                                         │
-                                        ▼
-                              raw-annotation-sink
-                              (MongoDB durable store)
-                         ┌────────────────────────────┐
-                         │  raw_object_annotations    │
-                         │  raw_transcript_annotations│
-                         │  raw_entity_annotations    │
-                         └────────────┬───────────────┘
-                                      │  (reads after annotation completes)
-                                      ▼
-                           fusion/bytewax_fusion.py
-                           (1-second temporal buckets)
-                                      │
-                                      ▼
-                                bucket.fused (Redpanda)
-                                      │
-                                      ▼
-                                index-worker
-                                      │
-                                      ▼
-                               Elasticsearch
-                               video_buckets
-                                      │
-                                      ▼
-                              FastAPI /search
-                              FastAPI /clip
-                                      │
-                                      ▼
-                         http://localhost:8000
-                         Search UI + Admin UI
+                      ┌─────────────────┘
+                      ▼  (all three annotation.* topics)
+             raw-annotation-sink
+             (MongoDB durable store)
+        ┌────────────────────────────┐
+        │  raw_object_annotations    │
+        │  raw_transcript_annotations│
+        │  raw_entity_annotations    │
+        └────────────┬───────────────┘
+                     │  (reads after annotation completes)
+                     ▼
+          fusion/bytewax_fusion.py
+          (1-second temporal buckets)
+                     │
+                     ▼
+               bucket.fused (Redpanda)
+                     │
+                     ▼
+               index-worker
+                     │
+                     ▼
+            Elasticsearch
+            video_buckets
+                     │
+                     ▼
+           FastAPI /search
+           FastAPI /clip
+                     │
+                     ▼
+        http://localhost:8000
+        Search UI + Admin UI
 ```
 
-All workers are plain Python processes started via `sys.executable -m workers.<name>`.
-No separate Docker containers are needed for the data pipeline — only Redpanda,
-MongoDB, and Elasticsearch run in Docker.
+All pipeline workers (annotation, fusion, indexing) run as Python subprocesses
+inside the API container, launched and managed by the admin UI. Only the
+infrastructure services (Redpanda, MongoDB, Elasticsearch) and the API container
+itself are defined in `docker-compose.yml`.
 
 ---
 
@@ -205,8 +207,8 @@ Use these from scripts, CI, or curl:
 
 | Method | Endpoint | Parameters | Description |
 |---|---|---|---|
-| POST | `/admin/download` | `query`, `count`, `max_duration` | Download clips via yt-dlp |
-| POST | `/admin/ingest` | — | Ingest videos → MongoDB + Redpanda |
+| POST | `/admin/download` | `movie_name`, `count`, `max_duration` | Download clips via yt-dlp |
+| POST | `/admin/ingest` | `movie_name` (optional) | Ingest videos → MongoDB + Redpanda |
 | POST | `/admin/annotate/start` | — | Start YOLO + Whisper + spaCy + sink workers |
 | POST | `/admin/annotate/stop` | — | Stop annotation workers |
 | POST | `/admin/fuse` | — | Run Bytewax temporal fusion |
@@ -221,7 +223,7 @@ All `POST` endpoints return `{"job_id": "..."}`. Stream the job output with:
 
 ```bash
 # Start a download and stream its output
-curl -s -X POST "http://localhost:8000/admin/download?query=forrest+gump&count=3"
+curl -s -X POST "http://localhost:8000/admin/download?movie_name=Forrest+Gump&count=3"
 # → {"job_id": "abc123"}
 
 curl -N "http://localhost:8000/admin/logs/abc123"
@@ -237,10 +239,10 @@ curl -N "http://localhost:8000/admin/logs/abc123"
 BM25 search runs over `search_text`, which concatenates YOLO object labels,
 Whisper transcript, and spaCy entity names for every indexed second of video.
 
-### Multi-word (all words must appear, phrase boost)
+### Multi-word (most words must appear, phrase boost)
 
 ```
-life is a box of chocolates
+life was like a box of chocolates
 hope is a good thing
 sleepless in Seattle
 prison escape
@@ -249,9 +251,9 @@ prison escape
 ### Exact phrase (wrap in quotes)
 
 ```
-"life is like a box of chocolates"
+"life was like a box of chocolates"
+"I had to come to prison to be a crook"
 "get busy living"
-"You had me at hello"
 ```
 
 ### Named entities
@@ -285,6 +287,9 @@ rain
 ## Resetting for a fresh run
 
 From the admin UI at `/admin`, click **Reset** and check the boxes for what to delete.
+The reset endpoint automatically stops any running workers before deleting topics and
+consumer groups, so Kafka can cleanly remove the groups.
+
 Or via the API:
 
 ```bash
@@ -292,7 +297,7 @@ Or via the API:
 curl -X POST "http://localhost:8000/admin/reset?delete_es=true&delete_topics=true&delete_mongo=true&delete_videos=true"
 
 # Keep videos, reset only the index and events
-curl -X POST "http://localhost:8000/admin/reset?delete_es=true&delete_topics=true"
+curl -X POST "http://localhost:8000/admin/reset?delete_es=true&delete_topics=true&delete_mongo=true"
 ```
 
 After reset, re-run the pipeline script or step through the admin UI again.
@@ -307,7 +312,7 @@ multimodal-video-search/
   CLAUDE.md                    ← architecture decisions log
   RUNBOOK.md                   ← detailed setup and milestone checklists
   pyproject.toml               ← dependencies and tooling
-  docker-compose.yml           ← infra services (Redpanda, MongoDB, Elasticsearch, API)
+  docker-compose.yml           ← infra + API (Redpanda, MongoDB, Elasticsearch, API)
   .env.example                 ← environment variable template
 
   scripts/
@@ -335,12 +340,12 @@ multimodal-video-search/
   workers/
     object_worker.py           ← YOLO: video.ingested → annotation.objects
     transcription_worker.py    ← Whisper: video.ingested → annotation.transcripts
-    ner_worker.py              ← spaCy: transcripts → annotation.entities
+    ner_worker.py              ← spaCy: annotation.transcripts → annotation.entities
     raw_annotation_sink.py     ← MongoDB: annotation.* → raw collections
     index_worker.py            ← Elasticsearch: bucket.fused → video_buckets
 
   fusion/
-    bytewax_fusion.py          ← Bytewax: annotation.* → bucket.fused + temporal_buckets
+    bytewax_fusion.py          ← Bytewax: MongoDB raw annotations → bucket.fused
 
   src/
     config.py                  ← pydantic-settings (reads .env)
@@ -359,12 +364,16 @@ multimodal-video-search/
 
 ## Redpanda topics
 
-| Topic | Producer | Consumers |
+The `annotation.*` topics are **transport only** — their sole consumer is
+`raw-annotation-sink`, which persists every event to MongoDB.
+Bytewax fusion reads from MongoDB, not from these topics.
+
+| Topic | Producer | Consumer |
 |---|---|---|
 | `video.ingested` | ingest_videos.py | object-worker, transcription-worker |
-| `annotation.objects` | object-worker | raw-annotation-sink, bytewax-fusion |
-| `annotation.transcripts` | transcription-worker | ner-worker, raw-annotation-sink, bytewax-fusion |
-| `annotation.entities` | ner-worker | raw-annotation-sink, bytewax-fusion |
+| `annotation.objects` | object-worker | raw-annotation-sink |
+| `annotation.transcripts` | transcription-worker | ner-worker, raw-annotation-sink |
+| `annotation.entities` | ner-worker | raw-annotation-sink |
 | `bucket.fused` | bytewax-fusion | index-worker |
 | `index.completed` | index-worker | (observability only) |
 

@@ -17,6 +17,7 @@ Usage:
 import argparse
 import logging
 import sys
+from pathlib import Path
 
 from src.config import get_settings
 from src.mongo import get_client, get_db
@@ -60,6 +61,11 @@ def ingest(movie_name: str | None = None, dry_run: bool = False) -> int:
         if dry_run:
             print(f"    [dry-run] produce: topic={Topics.VIDEO_INGESTED} key={video_id!r}")
             emitted += 1
+            continue
+
+        file_path = doc.get("file_path", "")
+        if file_path and not Path(file_path).exists():
+            logger.warning(f"    Skipping {video_id} — file not on disk: {file_path}")
             continue
 
         try:

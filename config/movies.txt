@@ -3,6 +3,6 @@
 # Edit this file to add or remove movies — changes are picked up immediately
 # by the admin UI (no restart needed) because the file is read on every request.
 
-Forrest Gump
-The Shawshank Redemption
-Sleepless in Seattle
+Forrest Gump trailer
+The Shawshank Redemption trailer
+Sleepless in Seattle trailer

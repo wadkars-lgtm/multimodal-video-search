@@ -145,12 +145,18 @@ def ui_search(
         #   single word      → plain BM25 match
         if q.startswith('"') and q.endswith('"') and len(q) > 2:
             phrase = q[1:-1].strip()
-            # Require all words present (operator=and); boost when they appear in
-            # phrase order (slop=3 tolerates filler words from Whisper).
+            # Quoted: same 75% word-match threshold as unquoted so bucket-boundary
+            # splits don't kill results; match_phrase boost ranks exact hits higher.
             es_query = {
                 "bool": {
                     "must": {
-                        "match": {"search_text": {"query": phrase, "operator": "and"}}
+                        "match": {
+                            "search_text": {
+                                "query": phrase,
+                                "operator": "or",
+                                "minimum_should_match": "75%",
+                            }
+                        }
                     },
                     "should": {
                         "match_phrase": {"search_text": {"query": phrase, "slop": 3}}
@@ -643,7 +649,7 @@ async def _stop_workers_job(job_id: str, names: list[str]) -> None:
 async def admin_reset(
     delete_es: bool = Query(True),
     delete_topics: bool = Query(True),
-    delete_mongo: bool = Query(False),
+    delete_mongo: bool = Query(True),
     delete_movies: bool = Query(False),
     delete_videos: bool = Query(False),
 ) -> dict:
@@ -663,6 +669,20 @@ async def _run_reset_job(
     settings = get_settings()
 
     try:
+        # Stop all running workers first so their Kafka group memberships are
+        # released before we try to delete topics/groups.  Kafka refuses to
+        # delete a group that still has active members.
+        all_workers = list(_WORKER_CMDS.keys())
+        running = [n for n in all_workers if _worker_procs.get(n) and _worker_procs[n].returncode is None]
+        if running:
+            _log(f"Stopping {len(running)} running worker(s) before reset: {', '.join(running)}")
+            for name in running:
+                msg = await _stop_worker(name)
+                _log(f"  {msg}")
+            # Give librdkafka a moment to close connections and send LeaveGroup.
+            await asyncio.sleep(3)
+            _log("Workers stopped.")
+
         if delete_es:
             _log(f"Deleting ES index '{settings.es_index}'…")
             try:
@@ -680,10 +700,6 @@ async def _run_reset_job(
                 "video.ingested", "annotation.objects", "annotation.transcripts",
                 "annotation.entities", "bucket.fused", "index.completed", "processing.errors",
             ]
-            # Consumer group offsets live in __consumer_offsets separately from
-            # the topics themselves.  Deleting topics without deleting groups leaves
-            # stale committed offsets that point past the end of the freshly-
-            # recreated topics, causing workers to silently miss all messages.
             groups = [
                 "object-worker-group",
                 "transcription-worker-group",
@@ -691,36 +707,29 @@ async def _run_reset_job(
                 "raw-annotation-sink-group",
                 "index-worker-group",
             ]
-            _log(f"Deleting Kafka topics: {', '.join(topics)}")
+            # Use the Kafka AdminClient directly — the API container has no Docker
+            # binary so docker compose exec rpk ... silently fails every time.
+            _log(f"Deleting Kafka topics via AdminClient: {', '.join(topics)}")
             try:
-                docker_exe = shutil.which("docker") or "docker"
-                proc = await asyncio.create_subprocess_exec(
-                    docker_exe, "compose", "exec", "-T", "redpanda",
-                    "rpk", "topic", "delete", *topics,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT,
-                    cwd=str(_REPO_ROOT),
-                )
-                async for lb in proc.stdout:  # type: ignore[union-attr]
-                    _log("  " + lb.decode("utf-8", errors="replace").rstrip())
-                await proc.wait()
-                _log(f"  rpk topic delete exit {proc.returncode}")
-            except Exception as exc:
-                _log(f"  ERROR: {exc}")
+                from confluent_kafka.admin import AdminClient  # noqa: PLC0415
+                admin = AdminClient({"bootstrap.servers": settings.redpanda_brokers})
 
-            _log(f"Deleting consumer group offsets: {', '.join(groups)}")
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    docker_exe, "compose", "exec", "-T", "redpanda",
-                    "rpk", "group", "delete", *groups,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT,
-                    cwd=str(_REPO_ROOT),
-                )
-                async for lb in proc.stdout:  # type: ignore[union-attr]
-                    _log("  " + lb.decode("utf-8", errors="replace").rstrip())
-                await proc.wait()
-                _log(f"  rpk group delete exit {proc.returncode}")
+                fs = admin.delete_topics(topics, operation_timeout=15)
+                for t, f in fs.items():
+                    try:
+                        f.result()
+                        _log(f"  ✓ topic deleted: {t}")
+                    except Exception as exc:
+                        _log(f"  topic {t}: {exc}")
+
+                _log(f"Deleting consumer groups: {', '.join(groups)}")
+                gfs = admin.delete_groups(groups)
+                for g, f in gfs.items():
+                    try:
+                        f.result()
+                        _log(f"  ✓ group deleted: {g}")
+                    except Exception as exc:
+                        _log(f"  group {g}: {exc}")
             except Exception as exc:
                 _log(f"  ERROR: {exc}")
 

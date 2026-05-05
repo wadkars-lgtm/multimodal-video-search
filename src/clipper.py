@@ -40,7 +40,10 @@ def extract_clip(
         "-ss", str(start_sec),         # fast seek before input
         "-i", str(source_path),
         "-t", str(duration_sec),
+        "-map", "0:v:0",              # always include video
+        "-map", "0:a:0?",             # include audio only if present (? = optional)
         "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",        # browser-compatible pixel format
         "-c:a", "aac",
         "-movflags", "+faststart",     # moov atom at front for streaming
         str(output_path),
@@ -53,11 +56,20 @@ def extract_clip(
     result = subprocess.run(cmd, capture_output=True, text=True)
 
     if result.returncode != 0:
-        logger.error(f"FFmpeg stderr (last 500 chars): {result.stderr[-500:]}")
+        logger.error(f"FFmpeg failed (exit {result.returncode}):\n{result.stderr[-1000:]}")
         raise RuntimeError(
             f"FFmpeg failed with exit code {result.returncode}. "
             f"Check that FFmpeg is on PATH and the source file is readable."
         )
+
+    size = output_path.stat().st_size if output_path.exists() else 0
+    if size < 1000:
+        logger.warning(
+            f"Clip suspiciously small ({size} bytes) — FFmpeg may have produced "
+            f"an empty file. stderr:\n{result.stderr[-1000:]}"
+        )
+    else:
+        logger.info(f"Clip ready: {output_path.name} ({size // 1024} KB)")
 
     return output_path
 

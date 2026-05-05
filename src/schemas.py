@@ -57,7 +57,7 @@ class VideoIngested(BaseModel):
     """
 
     video_id: str
-    movie_name: str
+    movie_name: str = ""   # optional — older messages may not carry this field
     file_path: str  # absolute path workers can read from
     duration_sec: float
     fps: float
